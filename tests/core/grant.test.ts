@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { accessGrantClockSkewSeconds, base64UrlEncode } from '@cherrystudio/relay-protocol'
 
-import { readAccessGrantPolicy, readEnvironment } from '../../src/config.js'
+import { readAccessGrantPolicy, readEnvironment, requireAccessGrantPolicy } from '../../src/config.js'
 import { accessGrantPolicy, AccessGrantVerifier } from '../../src/core/grant.js'
 import { grantIssuer } from '../harness/grants.js'
 
@@ -99,4 +99,24 @@ test('grant policy is opt-in and incomplete or invalid configuration fails close
       Array.from({ length: 9 }, (_, i) => `${i}`.repeat(64)),
     ),
   ).toThrow()
+})
+
+test('the official policy reader never returns open admission', async () => {
+  const { publicKey } = await grantIssuer(audience)
+  for (const env of [
+    {},
+    { RELAY_GRANT_AUDIENCE: '', RELAY_GRANT_PUBLIC_KEYS: '' },
+    { RELAY_GRANT_AUDIENCE: '  ', RELAY_GRANT_PUBLIC_KEYS: ' ' },
+    { RELAY_GRANT_AUDIENCE: audience },
+    { RELAY_GRANT_PUBLIC_KEYS: publicKey },
+    { RELAY_GRANT_AUDIENCE: audience, RELAY_GRANT_PUBLIC_KEYS: '' },
+    { RELAY_GRANT_AUDIENCE: audience, RELAY_GRANT_PUBLIC_KEYS: 'not-a-key' },
+  ])
+    expect(() => requireAccessGrantPolicy(env)).toThrow()
+  expect(
+    requireAccessGrantPolicy({ RELAY_GRANT_AUDIENCE: audience, RELAY_GRANT_PUBLIC_KEYS: publicKey }),
+  ).toEqual({
+    audience,
+    publicKeys: [publicKey],
+  })
 })

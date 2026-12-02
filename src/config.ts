@@ -95,6 +95,19 @@ export function readAccessGrantPolicy(env: {
   )
 }
 
+/** Official deployments: both variables are mandatory. Missing or blank values are a configuration
+ * error, so an official entry point can never fall back to accepting unauthenticated connections. */
+export function requireAccessGrantPolicy(env: {
+  readonly RELAY_GRANT_AUDIENCE?: string | undefined
+  readonly RELAY_GRANT_PUBLIC_KEYS?: string | undefined
+}): AccessGrantPolicy {
+  const policy = readAccessGrantPolicy(env)
+  if (!policy) {
+    throw new Error('The official relay requires RELAY_GRANT_AUDIENCE and RELAY_GRANT_PUBLIC_KEYS')
+  }
+  return policy
+}
+
 /** Environment parsing stays outside the portable session code. No implicit platform globals. */
 export function readEnvironment(env: Record<string, string | undefined>) {
   const number = (name: string, fallback: number, min = 1, max = 2 ** 31 - 1): number => {

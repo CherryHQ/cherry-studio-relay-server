@@ -31,12 +31,12 @@ bun run dev:cloudflare
 bun run smoke:relay ws://localhost:8787/v1/relay
 ```
 
-`bun run build:cloudflare` 只生成 dry-run 产物，不创建线上资源。
-使用自己的 Cloudflare 账号部署前，修改根目录 [`wrangler.jsonc`](../../wrangler.jsonc) 的 `name`，然后：
+`bun run build:cloudflare` 只为自建和官方两种配置生成 dry-run 产物，不创建线上资源。
+使用自己的 Cloudflare 账号部署前，修改根目录 [`wrangler.jsonc`](../../wrangler.jsonc) 顶层的 `name`，然后：
 
 ```sh
 bun x wrangler login
-bun run deploy:cloudflare
+bun run deploy
 bun run smoke:relay wss://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/v1/relay
 ```
 
@@ -52,12 +52,14 @@ bun run smoke:relay wss://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/v1/relay
 
 - 根目录：`/`；Node.js 24；Bun 版本读取根目录 `package.json` 的 `packageManager`。
 - 构建命令：`bun run verify && bun run build:cloudflare && bun run check:cloudflare`。
-- 部署命令：`bun run deploy:cloudflare`。
+- 部署命令：`bun run deploy:cloudflare`，即 `wrangler deploy --env official`，使用官方入口
+  `src/cloudflare/official.ts`；访问许可为必需项，见下文。
 - 构建变量：`NODE_VERSION=24`、`WRANGLER_SEND_METRICS=false`。
 - 部署凭证：Cloudflare 中的 `cherry-relay build token`，无需向 GitHub 仓库添加密钥。
 
 在 Worker 的“设置 → 构建”中维护这些配置，在“部署”中查看每次提交的构建日志和发布结果。
-自建或 fork 仓库需要在自己的 Cloudflare 账号中单独建立 Git 连接。
+自建或 fork 仓库需要在自己的 Cloudflare 账号中单独建立 Git 连接，部署命令使用 `bun run deploy`；
+`deploy:cloudflare` 部署的是官方入口，未配置许可时会拒绝所有连接。
 
 ## 会话与休眠
 
@@ -129,11 +131,25 @@ Workers 原生接收消息上限由平台控制，应用在回调中拒绝超过
 
 ## 官方入口访问许可
 
-自建部署无需设置。官方入口在 Worker 变量中同时设置 `RELAY_GRANT_AUDIENCE` 和
-`RELAY_GRANT_PUBLIC_KEYS`，Worker 在转发给 DO 之前验证 `Sec-WebSocket-Protocol` 中的访问许可，
-无效时返回 401。格式与客户端要求见 [runtime 文档](../../docs/runtime.md#3-官方入口的访问许可)。
-公钥不是机密，也可以作为普通 `vars`。两个都为空视同未设置；只设一个或格式错误时部署仍会成功，
-但每次 upgrade 返回 503 并记录 `grant_policy_invalid`，不会放行。
+`wrangler.jsonc` 有两种入口：
+
+| 入口                                  | 部署命令                    | 访问许可                                    |
+| ------------------------------------- | --------------------------- | ------------------------------------------- |
+| 自建（顶层配置，`worker.ts`）         | `bun run deploy`、一键部署  | 默认不需要，保持原有连接流程                |
+| 官方（`env.official`，`official.ts`） | `bun run deploy:cloudflare` | 必需：缺失或无效许可返回 401，不建立 socket |
+
+官方入口必须设置 `RELAY_GRANT_AUDIENCE` 和 `RELAY_GRANT_PUBLIC_KEYS`。用 secret 保存，
+`wrangler deploy` 不会清除它们（在控制台添加的普通变量会被下次部署覆盖）：
+
+```sh
+bun x wrangler secret put RELAY_GRANT_AUDIENCE --env official
+bun x wrangler secret put RELAY_GRANT_PUBLIC_KEYS --env official
+```
+
+任一缺失、为空或格式错误时部署仍会成功，但每次 upgrade 都返回 503 并记录 `grant_policy_invalid`，
+不会退化为开放接入。Worker 在转发给 DO 之前验证 `Sec-WebSocket-Protocol` 中的许可，
+格式与客户端要求见 [runtime 文档](../../docs/runtime.md#3-官方入口的访问许可)。
+自建入口也可以同时设置这两个变量以要求许可；两者都为空视同未设置，只设一个则同样返回 503。
 Worker 不按 isolate 限制 upgrade 速率，伪造许可的验证消耗 Worker CPU，需要时在 Cloudflare 配置速率限制规则。
 
 ## 验证

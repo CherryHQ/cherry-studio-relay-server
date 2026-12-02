@@ -68,17 +68,19 @@ reason 使用固定值，包括 `INVALID_TICKET`、`TARGET_BUSY`、`TARGET_OFFLI
 
 ## 3. 官方入口的访问许可
 
-官方托管入口在 upgrade 之前验证访问许可（access grant），许可无效则不接受 WebSocket；
-自建部署不设置下列变量，保持上述会合流程不变，不需要签发服务。
+官方托管入口在 upgrade 之前验证访问许可（access grant），许可缺失或无效返回 401，不建立 WebSocket。
+官方部署使用独立入口（Cloudflare `src/cloudflare/official.ts`，`bun run deploy:cloudflare`），
+下列两个变量对它是必需项：缺失、为空或格式错误时每次 upgrade 返回 503，绝不接受未认证连接。
+自建部署不设置这些变量，保持上述会合流程不变，不需要签发服务；也可以同时设置两者来选择启用许可。
 
 | 配置                      | 含义                                                         |
 | ------------------------- | ------------------------------------------------------------ |
 | `RELAY_GRANT_AUDIENCE`    | 本入口的规范 origin，例如 `https://relay.example.com`        |
 | `RELAY_GRANT_PUBLIC_KEYS` | 签发方 Ed25519 公钥，32 字节小写 hex，逗号分隔，最多 8 个用于轮换 |
 
-两个变量必须同时设置；空值视同未设置，与 TLS 变量一致。只设一个或格式错误时不会退化为开放接入：
+自建部署中两个变量必须同时设置；空值视同未设置，与 TLS 变量一致。只设一个或格式错误时不会退化为开放接入：
 Bun 启动失败；Cloudflare Worker 没有启动阶段，部署仍会成功，但每次 upgrade 返回 503
-并输出 `grant_policy_invalid` 日志。Cloudflare 部署把它们设为 Worker 变量，许可在 Worker 中检查，被拒连接不会进入 DO。
+并输出 `grant_policy_invalid` 日志。官方入口连两者都未设置也按此失败。Cloudflare 部署把它们设为 Worker 变量，许可在 Worker 中检查，被拒连接不会进入 DO。
 
 客户端通过 `Sec-WebSocket-Protocol` 同时提供 `cherry-relay.v1` 和 `cherry-relay.grant.<grant>`，
 可用 `relay-protocol` 的 `accessGrantProtocols(grant)` 生成；`relay-client` 的 `accessGrant` 选项会自动传入。

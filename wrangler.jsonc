@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
+  // Top level: self-hosted template (one-click button, `bun run deploy`). Existing open connection flow.
   "name": "cherry-relay",
   "main": "./src/cloudflare/worker.ts",
   "compatibility_date": "2026-11-04",
@@ -8,4 +9,18 @@
     "bindings": [{ "name": "RELAY", "class_name": "RelayObject" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayObject"] }],
+  "env": {
+    // Official Cherry Relay (`bun run deploy:cloudflare`). Grants are mandatory: set both values as
+    // secrets with `wrangler secret put --env official`; if either is missing every upgrade gets 503.
+    "official": {
+      "name": "cherry-relay",
+      "main": "./src/cloudflare/official.ts",
+      "workers_dev": true,
+      "durable_objects": {
+        "bindings": [{ "name": "RELAY", "class_name": "RelayObject" }],
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayObject"] }],
+      "secrets": { "required": ["RELAY_GRANT_AUDIENCE", "RELAY_GRANT_PUBLIC_KEYS"] },
+    },
+  },
 }

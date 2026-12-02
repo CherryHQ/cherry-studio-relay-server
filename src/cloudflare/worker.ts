@@ -7,17 +7,23 @@ import {
 } from '@cherrystudio/relay-protocol'
 import { DurableObject } from 'cloudflare:workers'
 
-import { readAccessGrantPolicy } from '../config.js'
+import { readAccessGrantPolicy, requireAccessGrantPolicy } from '../config.js'
 import { AccessGrantVerifier } from '../core/grant.js'
 import { type DiagnosticFields, failureDetails } from './diagnostics.js'
 import { DurableRelayRuntime } from './runtime.js'
 
-interface Env {
+export interface Env {
   RELAY: DurableObjectNamespace<RelayObject>
   RELAY_CONFIG?: string
-  /** Set both on the official deployment to require grants; self-hosted deployments omit them. */
+  /** Mandatory for the official entry point (official.ts). Self-hosted deployments omit both, or set
+   * both to opt in to grants. */
   RELAY_GRANT_AUDIENCE?: string
   RELAY_GRANT_PUBLIC_KEYS?: string
+}
+
+export interface RelayWorkerOptions {
+  /** Official deployment: grants are mandatory and missing configuration fails closed. */
+  readonly requireAccessGrant: boolean
 }
 
 function validate(request: Request): Response | undefined {
@@ -44,8 +50,11 @@ let cachedVerifier: { key: string; verifier: AccessGrantVerifier } | undefined
 
 /** One verifier per isolate and configuration. Only a finished verifier is shared: a promise created
  * by one request must not be awaited by another, so cold concurrent requests each import keys once. */
-async function accessGrantVerifier(env: Env): Promise<AccessGrantVerifier | undefined> {
-  const policy = readAccessGrantPolicy(env)
+async function accessGrantVerifier(
+  env: Env,
+  options: RelayWorkerOptions,
+): Promise<AccessGrantVerifier | undefined> {
+  const policy = options.requireAccessGrant ? requireAccessGrantPolicy(env) : readAccessGrantPolicy(env)
   if (!policy) return undefined
   const key = `${policy.audience}|${policy.publicKeys.join(',')}`
   if (cachedVerifier?.key === key) return cachedVerifier.verifier
@@ -54,15 +63,23 @@ async function accessGrantVerifier(env: Env): Promise<AccessGrantVerifier | unde
   return verifier
 }
 
-async function admit(request: Request, env: Env, offered: OfferedSubprotocols): Promise<Response> {
+async function admit(
+  request: Request,
+  env: Env,
+  offered: OfferedSubprotocols,
+  options: RelayWorkerOptions,
+): Promise<Response> {
   let verifier: AccessGrantVerifier | undefined
   try {
-    verifier = await accessGrantVerifier(env)
+    verifier = await accessGrantVerifier(env, options)
   } catch {
     // Workers have no startup phase to fail, so a bad grant policy fails closed on each upgrade.
     console.error(JSON.stringify({ component: 'RelayWorker', event: 'grant_policy_invalid' }))
     return new Response('Relay access policy misconfigured', { status: 503 })
   }
+  // Defense in depth: requireAccessGrantPolicy already threw, but never forward without a verifier.
+  if (options.requireAccessGrant && !verifier)
+    return new Response('Relay access policy misconfigured', { status: 503 })
   // Cloudflare has no per-isolate upgrade budget; floods of bad grants rely on platform rate limits.
   if (verifier && (await verifier.verify(offered.grant, Date.now())))
     return new Response('Access grant rejected', { status: 401 })
@@ -71,16 +88,21 @@ async function admit(request: Request, env: Env, offered: OfferedSubprotocols): 
   return env.RELAY.get(env.RELAY.idFromName('relay-v1')).fetch(request)
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const response = validate(request)
-    if (response) return response
-    const offered = offeredSubprotocols(request)
-    if (offered instanceof Response) return offered
-    // Grants are checked here, before any Durable Object work; the object is reachable only via this Worker.
-    return admit(request, env, offered)
-  },
-} satisfies ExportedHandler<Env>
+export function createRelayWorker(options: RelayWorkerOptions) {
+  return {
+    async fetch(request: Request, env: Env): Promise<Response> {
+      const response = validate(request)
+      if (response) return response
+      const offered = offeredSubprotocols(request)
+      if (offered instanceof Response) return offered
+      // Grants are checked here, before any Durable Object work; the object is reachable only via this Worker.
+      return admit(request, env, offered, options)
+    },
+  } satisfies ExportedHandler<Env>
+}
+
+/** Self-hosted entry point: the existing open connection flow, unless both grant variables are set. */
+export default createRelayWorker({ requireAccessGrant: false })
 
 export class RelayObject extends DurableObject<Env> {
   protected readonly relay: DurableRelayRuntime

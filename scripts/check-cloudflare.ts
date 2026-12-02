@@ -70,7 +70,10 @@ const peers: RawPeer[] = []
 const controllers: AbortController[] = []
 try {
   const build = await Bun.build({
-    entrypoints: [resolve('tests/cloudflare/native.worker.ts')],
+    entrypoints: [
+      resolve('tests/cloudflare/native.worker.ts'),
+      resolve('tests/cloudflare/official.worker.ts'),
+    ],
     outdir: temporary,
     target: 'browser',
     format: 'esm',
@@ -225,26 +228,45 @@ try {
   assert.equal(stats.sessions, 0)
   console.log('Cloudflare workerd checks passed; all connections and output reservations reclaimed')
 
-  // Official deployment: the Worker verifies grants with workerd's own Ed25519 before any DO work.
-  const issuer = await grantIssuer('https://relay.example')
-  const official = startHost(join(temporary, 'native.worker.js'), {
-    RELAY_GRANT_AUDIENCE: 'https://relay.example',
+  console.log('Self-hosted entry point: listen, connect and attach rendezvous without any access grant')
+
+  const upgrade = (url: URL, protocols?: readonly string[]) =>
+    fetch(url, {
+      headers: {
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-version': '13',
+        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        ...(protocols ? { 'sec-websocket-protocol': protocols.join(', ') } : {}),
+      },
+    })
+  const relayUrl = async (host: ReturnType<typeof startHost>) =>
+    new URL('/v1/relay', String((await host.receive()).url))
+
+  // Official entry point, configured: workerd's own Ed25519 verifies grants before any DO work.
+  const audience = 'https://relay.example'
+  const issuer = await grantIssuer(audience)
+  const officialScript = join(temporary, 'official.worker.js')
+  const official = startHost(officialScript, {
+    RELAY_GRANT_AUDIENCE: audience,
     RELAY_GRANT_PUBLIC_KEYS: issuer.publicKey,
   })
   hostProcesses.push(official.process)
-  const grantUrl = new URL('/v1/relay', String((await official.receive()).url))
+  const grantUrl = await relayUrl(official)
+  const grant = await issuer.issue()
+  const invalidGrants = [
+    await (await grantIssuer(audience)).issue(),
+    await issuer.issue({ aud: 'https://other.example' }),
+    await issuer.issue({ exp: Math.floor(Date.now() / 1000) - 3600 }),
+  ]
+  assert.equal((await upgrade(grantUrl)).status, 401, 'Missing grant must answer 401')
+  for (const invalid of invalidGrants)
+    assert.equal((await upgrade(grantUrl, accessGrantProtocols(invalid))).status, 401)
+  assert.equal((await official.command('inspect')).connections, 0, 'Refused upgrades must not open sockets')
   grantUrl.protocol = 'ws:'
   const rejected = new RawPeer(grantUrl.href)
   peers.push(rejected)
   await assert.rejects(rejected.opened)
-  const forged = new RawPeer(
-    grantUrl.href,
-    undefined,
-    accessGrantProtocols(await (await grantIssuer('https://relay.example')).issue()),
-  )
-  peers.push(forged)
-  await assert.rejects(forged.opened)
-  const grant = await issuer.issue()
   const granted = async (message: Parameters<RawPeer['send']>[0]) => {
     const peer = new RawPeer(grantUrl.href, undefined, accessGrantProtocols(grant))
     peers.push(peer)
@@ -266,30 +288,41 @@ try {
     ticket: grantOffer.ticket,
   })
   await grantDesktop.control('pending')
-  const grantStats = await official.command('inspect')
-  assert.equal(grantStats.connections, 3, 'Rejected grants must not reach the Durable Object')
+  assert.equal((await official.command('inspect')).connections, 3, 'Only granted upgrades reach the DO')
   console.log(
-    'Cloudflare access grants: missing and forged grants refused at the Worker; signed grants rendezvous',
+    'Official entry point: missing and invalid grants get 401 without a socket; signed grants rendezvous',
   )
 
-  // Workers have no startup phase: half a grant policy must refuse every upgrade, never open admission.
-  const misconfigured = startHost(join(temporary, 'native.worker.js'), {
-    RELAY_GRANT_AUDIENCE: 'https://relay.example',
-  })
-  hostProcesses.push(misconfigured.process)
-  const misconfiguredUrl = new URL('/v1/relay', String((await misconfigured.receive()).url))
-  const refused = await fetch(misconfiguredUrl, {
-    headers: {
-      connection: 'Upgrade',
-      upgrade: 'websocket',
-      'sec-websocket-version': '13',
-      'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
-      'sec-websocket-protocol': accessGrantProtocols(grant).join(', '),
+  // Official entry point, unconfigured: missing or blank grant variables must never mean open admission.
+  // A self-hosted entry point with half a policy fails closed the same way.
+  const misconfigured = [
+    { name: 'official, variables missing', script: officialScript, bindings: undefined },
+    {
+      name: 'official, variables blank',
+      script: officialScript,
+      bindings: { RELAY_GRANT_AUDIENCE: '', RELAY_GRANT_PUBLIC_KEYS: ' ' },
     },
-  })
-  assert.equal(refused.status, 503)
-  assert.equal((await misconfigured.command('inspect')).connections, 0)
-  console.log('Cloudflare access grants: an incomplete policy fails closed with 503')
+    {
+      name: 'official, public keys missing',
+      script: officialScript,
+      bindings: { RELAY_GRANT_AUDIENCE: audience },
+    },
+    {
+      name: 'self-hosted, partial policy',
+      script: join(temporary, 'native.worker.js'),
+      bindings: { RELAY_GRANT_AUDIENCE: audience },
+    },
+  ].map((item) => ({ ...item, host: startHost(item.script, item.bindings) }))
+  for (const { host } of misconfigured) hostProcesses.push(host.process)
+  for (const { name, host } of misconfigured) {
+    const url = await relayUrl(host)
+    for (const protocols of [undefined, accessGrantProtocols(grant)])
+      assert.equal((await upgrade(url, protocols)).status, 503, `${name} must fail closed`)
+    assert.equal((await host.command('inspect')).connections, 0, `${name} must not open sockets`)
+  }
+  console.log(
+    `Fail-closed configurations answer 503 with or without a grant: ${misconfigured.map(({ name }) => name).join('; ')}`,
+  )
 } finally {
   for (const controller of controllers) controller.abort()
   for (const peer of peers) peer.socket.terminate()
