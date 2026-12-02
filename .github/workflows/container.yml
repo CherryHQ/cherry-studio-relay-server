@@ -22,8 +22,11 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
       - name: Build Relay image
-        run: |
-          docker build --platform linux/amd64 -f deploy/docker/Dockerfile             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"             --label "org.opencontainers.image.revision=$GITHUB_SHA"             -t cherry-relay:check .
+        run: >-
+          docker build --platform linux/amd64 -f deploy/docker/Dockerfile
+          --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          -t cherry-relay:check .
       - run: bun run check:container cherry-relay:check
       - name: Validate deployment configurations
         env:
@@ -47,6 +50,7 @@ jobs:
           path: relay-image.tar.gz
           retention-days: 1
           compression-level: 0
+          overwrite: true
 
   publish:
     needs: container
