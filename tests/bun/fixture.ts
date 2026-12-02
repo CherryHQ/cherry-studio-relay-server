@@ -117,7 +117,7 @@ export class RawPeer {
   }
 }
 
-export function runtimeFixture(options: BunRelayOptions & { ca?: string } = {}) {
+export function runtimeFixture(options: BunRelayOptions & { ca?: string; credential?: string } = {}) {
   const runtime = new BunRelayRuntime({ ...options, hostname: '127.0.0.1', port: 0 })
   const peers = new Set<RawPeer>()
   const url = `${options.tls ? 'wss' : 'ws'}://127.0.0.1:${runtime.server.port}/v1/relay`
@@ -125,7 +125,12 @@ export function runtimeFixture(options: BunRelayOptions & { ca?: string } = {}) 
     const peer = new RawPeer(url, options.ca)
     peers.add(peer)
     await peer.opened
-    if (message) peer.send(message)
+    if (message)
+      peer.send(
+        options.credential === undefined || message.type === 'start' || message.type === 'cancel'
+          ? message
+          : { ...message, credential: options.credential },
+      )
     return peer
   }
   const listen = async (hostKey = randomBytes(32).toString('hex')) => {

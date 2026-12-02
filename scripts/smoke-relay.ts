@@ -85,7 +85,11 @@ class ProbePeer {
 }
 
 /** Exercises the public endpoint without accounts, private APIs or persistent host keys. */
-export async function smokeRelay(endpoint: string, progress: (message: string) => void = () => {}) {
+export async function smokeRelay(
+  endpoint: string,
+  progress: (message: string) => void = () => {},
+  credential?: string,
+) {
   const url = new URL(endpoint)
   assert(['ws:', 'wss:'].includes(url.protocol), 'Use ws:// or wss://')
   assert(
@@ -108,7 +112,11 @@ export async function smokeRelay(endpoint: string, progress: (message: string) =
     const peer = new ProbePeer(url.href)
     peers.push(peer)
     await peer.opened
-    peer.send(message)
+    peer.send(
+      credential === undefined || message.type === 'start' || message.type === 'cancel'
+        ? message
+        : { ...message, credential },
+    )
     return peer
   }
   try {
@@ -174,7 +182,7 @@ if (import.meta.main) {
     process.exit(1)
   }, 180_000)
   try {
-    console.log(await smokeRelay(endpoint, console.log))
+    console.log(await smokeRelay(endpoint, console.log, process.env.RELAY_CREDENTIAL))
   } finally {
     clearTimeout(deadline)
   }

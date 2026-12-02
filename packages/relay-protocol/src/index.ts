@@ -21,6 +21,7 @@ export { parseRelayProbe } from './probe.js'
 export type { RelayProbe } from './probe.js'
 export {
   maxRendezvousBytes,
+  maxRelayCredentialBytes,
   parseClientControl,
   parseServerControl,
   rendezvousPath,

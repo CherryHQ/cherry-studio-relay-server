@@ -14,6 +14,9 @@ const inbound = await attachRelayStream(offer, { origin, createSocket, signal, l
 两个入口验证 HTTPS origin、会话、epoch 和 limits，在 ready 回调内同步安装二进制接收器。
 默认总超时 15 秒，可通过 timeoutMs 收紧；AbortSignal 在成功后仍控制返回流的生命周期。
 桌面长连接的 listen、offer 分发和重连仍由产品连接 owner 负责。
+外部授权部署可传 `options.credential`；owner 先向产品后端取得 Relay 专用短期凭证，仅交给受信 origin。
+该值在创建 socket 前验证并快照，只进入首条 connect/attach 消息；不要传产品 access/refresh token。
+监听 owner 在 listen 中传同名字段，取票、续期和到期重连由 owner 负责，见[外部授权](../../docs/authorization.md)。
 Cloudflare DO 会发送可选的随机收包回执，connect/attach 和 RelayStream 自动应答。
 桌面 listener 在 `parseServerControl` 前调用 `respondToRelayProbe(socket, text)`，返回 true 时停止会合解析。
 回执不进入业务流、不推进 DATA/ACK 计数；socket 的 send 必须同时支持文本和二进制。

@@ -17,6 +17,8 @@ import { defaultLogger } from '@libp2p/logger'
 import { RawPeer } from '../tests/bun/fixture.js'
 import { smokeRelay } from './smoke-relay.js'
 
+const authenticated = process.argv.includes('--auth')
+const credential = authenticated ? 'native-relay-token' : undefined
 const temporary = await mkdtemp(join(tmpdir(), 'relay-cloudflare-'))
 let hostProcess: ReturnType<typeof Bun.spawn> | undefined
 const peers: RawPeer[] = []
@@ -30,11 +32,19 @@ try {
     external: ['cloudflare:workers'],
   })
   if (!build.success) throw new AggregateError(build.logs, 'Worker test build failed')
-  const child = Bun.spawn(['node', 'scripts/cloudflare-host.mjs', join(temporary, 'native.worker.js')], {
-    stdin: 'pipe',
-    stdout: 'pipe',
-    stderr: 'inherit',
-  })
+  const child = Bun.spawn(
+    [
+      'node',
+      'scripts/cloudflare-host.mjs',
+      join(temporary, 'native.worker.js'),
+      authenticated ? 'auth' : 'open',
+    ],
+    {
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'inherit',
+    },
+  )
   hostProcess = child
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
   let pending = ''
@@ -71,7 +81,7 @@ try {
   const url = new URL('/v1/relay', String((await receive()).url))
   const origin = url.origin
   url.protocol = 'ws:'
-  console.log(await smokeRelay(url.href))
+  console.log(await smokeRelay(url.href, undefined, credential))
   const owner = { inspect: () => command('inspect') }
   const evict = async () => {
     const before = await owner.inspect()
@@ -84,8 +94,29 @@ try {
     const peer = new RawPeer(url.href)
     peers.push(peer)
     await peer.opened
-    peer.send(message)
+    peer.send(
+      credential === undefined ||
+        message instanceof Uint8Array ||
+        message.type === 'start' ||
+        message.type === 'cancel'
+        ? message
+        : { ...message, credential },
+    )
     return peer
+  }
+  if (authenticated) {
+    for (const token of [undefined, 'rejected-token']) {
+      const denied = new RawPeer(url.href)
+      peers.push(denied)
+      await denied.opened
+      denied.send({
+        v: 1,
+        type: 'listen',
+        hostKey: randomBytes(32).toString('hex'),
+        ...(token ? { credential: token } : {}),
+      })
+      assert.equal((await denied.closed).reason, 'AUTH_DENIED')
+    }
   }
   const host = await open({ v: 1, type: 'listen', hostKey: randomBytes(32).toString('hex') })
   const listening = await host.control('listening')
@@ -141,6 +172,7 @@ try {
   const options = {
     origin,
     allowLoopbackHttp: true,
+    ...(credential ? { credential } : {}),
     createSocket: (address: string) => new WebSocket(address),
     signal: controller.signal,
     log: defaultLogger().forComponent('cloudflare-noise'),
@@ -161,6 +193,7 @@ try {
       remoteIdentity: deviceIdentityId(desktopKey),
     }),
   ])
+  const authBeforeData = (await owner.inspect()).authRequests
   const request = { jsonrpc: '2.0', id: 'before', method: 'test.echo', params: { data: 'before sleep' } }
   const [received] = await Promise.all([server.read(), client.write(request)])
   assert.deepEqual(received, request)
@@ -178,6 +211,11 @@ try {
   const reply = { jsonrpc: '2.0', id: 'after', result: 'same Noise channel after hibernation' }
   const [receivedReply] = await Promise.all([client.read(), server.write(reply)])
   assert.deepEqual(receivedReply, reply)
+  assert.equal(
+    (await owner.inspect()).authRequests,
+    authBeforeData,
+    'DATA must not call the authorization service',
+  )
   client.abort(new Error('Test finished'))
   server.abort(new Error('Test finished'))
   console.log(
@@ -201,6 +239,29 @@ try {
     clearTimeout(deadline)
   }
   console.log('Native alarm: hibernated handshake expired while healthy listener stayed connected')
+  if (authenticated) {
+    const expiring = new RawPeer(url.href)
+    peers.push(expiring)
+    await expiring.opened
+    expiring.send({
+      v: 1,
+      type: 'listen',
+      hostKey: randomBytes(32).toString('hex'),
+      credential: 'short-relay-token',
+    })
+    await expiring.control('listening')
+    await evict()
+    const timeout = setTimeout(() => expiring.socket.terminate(), 5000)
+    try {
+      assert.equal((await expiring.closed).reason, 'AUTH_EXPIRED')
+      assert.equal(host.socket.readyState, WebSocket.OPEN)
+    } finally {
+      clearTimeout(timeout)
+    }
+    console.log(
+      'Native external authorization: denial, scoped HTTP admission, hibernated lease expiry and no per-frame calls passed',
+    )
+  }
   for (const peer of peers) peer.socket.terminate()
   controller.abort()
   let stats = await owner.inspect()

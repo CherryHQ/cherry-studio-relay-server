@@ -10,6 +10,7 @@ import {
   targetKeyDomain,
 } from '@cherrystudio/relay-protocol'
 
+import { type AdmissionLease, type AdmissionPolicy, validLease, validNewLease } from '../auth/admission.js'
 import type { RuntimeConfig } from '../config.js'
 import { BufferBudget, RateBudget, type RateSnapshot } from '../core/forwarding.js'
 import type { RelayPeer } from '../core/ports.js'
@@ -51,6 +52,8 @@ interface Connection {
   readonly bytes: RateBudget
   state: State
   admitting: boolean
+  admissionAbort?: AbortController | undefined
+  authorization?: (AdmissionLease & { scope: string }) | undefined
 }
 
 type StoredState =
@@ -60,7 +63,8 @@ type StoredState =
   | { kind: 'desktop'; sessionId: string }
   | { kind: 'closing' }
 interface Attachment {
-  readonly v: 1
+  readonly v: 1 | 2
+  readonly authorization?: (AdmissionLease & { scope: string }) | undefined
   readonly id: string
   readonly ownerEpoch: string
   readonly state: StoredState
@@ -87,6 +91,7 @@ export class DurableRelayRuntime {
   constructor(
     private readonly host: DurableHost,
     overrides: Partial<RuntimeConfig> = {},
+    private readonly admission?: AdmissionPolicy,
   ) {
     this.config = cloudflareConfig(overrides)
     this.ownerEpoch = host.randomHex(16)
@@ -151,6 +156,7 @@ export class DurableRelayRuntime {
         : new RateBudget(this.config.bytesPerSecond, now),
       state: { kind: 'new', deadline: now + this.config.handshakeMs },
       admitting: false,
+      authorization: saved?.authorization,
       sender: new ReceiptSender(
         socket,
         this.budget,
@@ -175,7 +181,11 @@ export class DurableRelayRuntime {
     for (const socket of sockets) {
       const saved = socket.deserializeAttachment() as Attachment | undefined
       if (
-        saved?.v !== 1 ||
+        !saved ||
+        (saved.v !== 1 && saved.v !== 2) ||
+        (saved.v === 2 &&
+          (!validLease(saved.authorization) || typeof saved.authorization.scope !== 'string')) ||
+        (saved.v === 1 && saved.authorization !== undefined) ||
         !/^[a-f0-9]{32}$/.test(saved.id) ||
         !/^[a-f0-9]{32}$/.test(saved.ownerEpoch) ||
         ids.has(saved.id)
@@ -347,7 +357,16 @@ export class DurableRelayRuntime {
       if (connection.state.kind === 'new') {
         connection.admitting = true
         try {
-          await this.admit(connection, control, now)
+          if (this.admission && !(await this.authorize(connection, control))) return
+          if (connection.state.kind !== 'new') return
+          if (
+            this.host.now() >= connection.state.deadline ||
+            (connection.authorization && this.host.now() >= connection.authorization.expiresAt)
+          ) {
+            this.close(connection, 'CANCELLED')
+            return
+          }
+          await this.admit(connection, control, this.host.now())
         } finally {
           connection.admitting = false
         }
@@ -373,11 +392,67 @@ export class DurableRelayRuntime {
     }
   }
 
+  private async authorize(connection: Connection, message: ClientControl): Promise<boolean> {
+    const policy = this.admission
+    if (!policy) return true
+    if (
+      !['listen', 'connect', 'attach'].includes(message.type) ||
+      !('credential' in message) ||
+      !message.credential
+    ) {
+      this.close(connection, 'CANCELLED', 'AUTH_DENIED')
+      return false
+    }
+    const controller = new AbortController()
+    connection.admissionAbort = controller
+    try {
+      const targetId =
+        message.type === 'listen'
+          ? await this.host.sha256(targetKeyDomain + message.hostKey)
+          : message.type === 'connect'
+            ? message.targetId
+            : this.sessions.get(message.sessionId)?.target.id
+      if (connection.state.kind !== 'new' || controller.signal.aborted) return false
+      if (!targetId || this.host.now() >= connection.state.deadline)
+        throw new Error('Relay authorization denied')
+      const lease = await policy.authorize(
+        {
+          credential: message.credential,
+          action: message.type,
+          targetId,
+          ...(message.type === 'attach' ? { sessionId: message.sessionId } : {}),
+        },
+        controller.signal,
+      )
+      if (connection.state.kind !== 'new' || controller.signal.aborted) return false
+      if (this.host.now() >= connection.state.deadline || !validNewLease(lease, this.host.now()))
+        throw new Error('Relay authorization denied')
+      const used = [...this.connections.values()].filter(
+        (peer) => peer.authorization?.subject === lease.subject,
+      ).length
+      if (used >= policy.maxConnectionsPerSubject) {
+        this.close(connection, 'RESOURCE_EXHAUSTED')
+        return false
+      }
+      connection.authorization = { subject: lease.subject, expiresAt: lease.expiresAt, scope: policy.scope }
+      this.dirty.add(connection)
+      return true
+    } catch {
+      this.close(connection, 'CANCELLED', 'AUTH_DENIED')
+      return false
+    } finally {
+      connection.admissionAbort = undefined
+    }
+  }
+
   private async admit(connection: Connection, message: ClientControl, now: number): Promise<void> {
     if (message.type === 'listen') {
       const id = await this.host.sha256(targetKeyDomain + message.hostKey)
       if (connection.state.kind !== 'new') return
-      if (this.host.now() >= connection.state.deadline) {
+      if (
+        this.host.now() >= connection.state.deadline ||
+        (connection.authorization && this.host.now() >= connection.authorization.expiresAt)
+      ) {
         this.close(connection, 'CANCELLED')
         return
       }
@@ -505,6 +580,7 @@ export class DurableRelayRuntime {
     this.log('socket_closing', connection, { reason, detail })
     const previous = connection.state
     connection.state = { kind: 'closing' }
+    connection.admissionAbort?.abort()
     this.dirty.add(connection)
     if (previous.kind === 'data') previous.record.session.close(reason)
     else if (previous.kind === 'listener') {
@@ -548,7 +624,15 @@ export class DurableRelayRuntime {
         this.close(connection, 'RELAY_UNAVAILABLE')
         this.forget(connection)
       } else if (connection.state.kind !== 'closing') {
-        if (connection.state.kind === 'new' && now >= connection.state.deadline)
+        if (
+          connection.authorization &&
+          (now >= connection.authorization.expiresAt ||
+            connection.authorization.scope !== this.admission?.scope)
+        )
+          this.close(connection, 'CANCELLED', 'AUTH_EXPIRED')
+        else if (this.admission && connection.state.kind !== 'new' && !connection.authorization)
+          this.close(connection, 'CANCELLED', 'AUTH_DENIED')
+        else if (connection.state.kind === 'new' && now >= connection.state.deadline)
           this.close(connection, 'CANCELLED')
         else if (connection.sender.nextDeadline !== undefined && now >= connection.sender.nextDeadline)
           this.close(connection, 'STALLED')
@@ -561,6 +645,7 @@ export class DurableRelayRuntime {
     const deadlines: number[] = []
     for (const connection of this.connections.values()) {
       if (connection.state.kind === 'closing') continue
+      if (connection.authorization) deadlines.push(connection.authorization.expiresAt)
       if (connection.state.kind === 'new') deadlines.push(connection.state.deadline)
       if (connection.sender.nextDeadline !== undefined) deadlines.push(connection.sender.nextDeadline)
     }
@@ -586,7 +671,8 @@ export class DurableRelayRuntime {
               }
       } else state = current
       const attachment: Attachment = {
-        v: 1,
+        v: connection.authorization ? 2 : 1,
+        ...(connection.authorization ? { authorization: connection.authorization } : {}),
         id: connection.id,
         ownerEpoch: this.ownerEpoch,
         state,

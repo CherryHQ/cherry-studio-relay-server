@@ -9,6 +9,7 @@ import {
   type ServerControl,
 } from '@cherrystudio/relay-protocol'
 
+import type { AdmissionPolicy } from '../../src/auth/admission.js'
 import type { DiagnosticFields } from '../../src/cloudflare/diagnostics.js'
 import { DurableRelayRuntime } from '../../src/cloudflare/runtime.js'
 import type { DurableSocket } from '../../src/cloudflare/sender.js'
@@ -47,7 +48,11 @@ export class MemorySocket implements DurableSocket {
   }
 }
 
-export function durableFixture(config: Partial<RuntimeConfig> = {}) {
+export function durableFixture(
+  config: Partial<RuntimeConfig> = {},
+  admission?: AdmissionPolicy,
+  credential?: string,
+) {
   let now = 1_000_000
   const sockets: MemorySocket[] = []
   const events: { event: string; fields: DiagnosticFields }[] = []
@@ -58,7 +63,7 @@ export function durableFixture(config: Partial<RuntimeConfig> = {}) {
     sha256: async (text: string) => createHash('sha256').update(text).digest('hex'),
     log: (event: string, fields: DiagnosticFields) => events.push({ event, fields }),
   }
-  let runtime = new DurableRelayRuntime(host, config)
+  let runtime = new DurableRelayRuntime(host, config, admission)
   const send = async (socket: MemorySocket, message: ClientControl | Uint8Array | string) => {
     await runtime.message(
       socket,
@@ -87,7 +92,13 @@ export function durableFixture(config: Partial<RuntimeConfig> = {}) {
     runtime.open(socket)
     runtime.checkpoint()
     if (autoReceipts) await receipts(socket)
-    if (message) await send(socket, message)
+    if (message)
+      await send(
+        socket,
+        credential === undefined || message.type === 'start' || message.type === 'cancel'
+          ? message
+          : { ...message, credential },
+      )
     return socket
   }
   const listen = async (hostKey = randomBytes(32).toString('hex')) => {
@@ -140,7 +151,7 @@ export function durableFixture(config: Partial<RuntimeConfig> = {}) {
     pair,
     hibernate() {
       runtime.checkpoint()
-      runtime = new DurableRelayRuntime(host, config)
+      runtime = new DurableRelayRuntime(host, config, admission)
     },
     advance(ms: number) {
       now += ms

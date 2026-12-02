@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import {
   type ClientControl,
   defaultRelayLimits,
+  maxRelayCredentialBytes,
   parseClientControl,
   parseServerControl,
   type ServerControl,
@@ -10,6 +11,34 @@ import {
 
 const hex = '01'.repeat(32)
 const selection = { sessionId: 'session', ownerEpoch: 'epoch', limits: defaultRelayLimits }
+
+test('only admission commands accept bounded printable relay credentials', () => {
+  const admissions: ClientControl[] = [
+    { v: 1, type: 'listen', hostKey: hex },
+    { v: 1, type: 'connect', targetId: hex },
+    { v: 1, type: 'attach', sessionId: 'session', ownerEpoch: 'epoch', ticket: hex },
+  ]
+  for (const message of admissions) {
+    const permitted = { ...message, credential: 'x'.repeat(maxRelayCredentialBytes) }
+    expect(parseClientControl(JSON.stringify(permitted))).toEqual(permitted)
+    for (const credential of [
+      '',
+      null,
+      123,
+      'has space',
+      'line\nbreak',
+      '非ASCII',
+      'x'.repeat(maxRelayCredentialBytes + 1),
+    ])
+      expect(() => parseClientControl(JSON.stringify({ ...message, credential }))).toThrow()
+    expect(() => parseClientControl(JSON.stringify({ ...permitted, subject: 'self-claimed' }))).toThrow()
+  }
+  for (const message of [
+    { v: 1, type: 'start', sessionId: 'session', ownerEpoch: 'epoch' },
+    { v: 1, type: 'cancel', sessionId: 'session' },
+  ])
+    expect(() => parseClientControl(JSON.stringify({ ...message, credential: 'token' }))).toThrow()
+})
 
 test('rendezvous distinguishes listener credentials, requester sockets and single-role tickets', () => {
   const messages: ClientControl[] = [

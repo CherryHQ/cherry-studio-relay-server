@@ -13,6 +13,7 @@ import {
 } from '@cherrystudio/relay-protocol'
 import type { Server, ServerWebSocket, TLSOptions } from 'bun'
 
+import { type AdmissionLease, type AdmissionPolicy, validNewLease } from '../auth/admission.js'
 import { type RuntimeConfig, runtimeConfig } from '../config.js'
 import { BufferBudget, BufferedSender, RateBudget } from '../core/forwarding.js'
 import type { RelayPeer } from '../core/ports.js'
@@ -43,6 +44,8 @@ interface Connection {
   deadline: number
   readonly frames: RateBudget
   readonly bytes: RateBudget
+  admissionAbort?: AbortController | undefined
+  lease?: AdmissionLease
 }
 
 interface SocketData {
@@ -54,6 +57,7 @@ export interface BunRelayOptions {
   readonly port?: number
   readonly tls?: TLSOptions
   readonly config?: Partial<RuntimeConfig>
+  readonly admission?: AdmissionPolicy | undefined
 }
 
 export class BunRelayRuntime {
@@ -80,7 +84,7 @@ export class BunRelayRuntime {
   private receivedBytes = 0n
   private sentBinaryBytes = 0n
 
-  constructor(options: BunRelayOptions = {}) {
+  constructor(private readonly options: BunRelayOptions = {}) {
     this.config = runtimeConfig(options.config)
     this.bufferBudget = new BufferBudget(this.config.maxTotalBufferBytes)
     const now = performance.now()
@@ -189,6 +193,8 @@ export class BunRelayRuntime {
   private peer(connection: Connection): RelayPeer {
     return {
       send: (data, onSent) => {
+        if (connection.lease && Date.now() >= connection.lease.expiresAt)
+          this.close(connection, 'CANCELLED', 'AUTH_EXPIRED')
         if (connection.state.kind === 'closing') return false
         const binaryBytes = typeof data === 'string' ? 0 : data.byteLength
         return (
@@ -208,7 +214,9 @@ export class BunRelayRuntime {
     return false
   }
 
-  private message(connection: Connection, message: string | Uint8Array): void {
+  private async message(connection: Connection, message: string | Uint8Array): Promise<void> {
+    if (connection.lease && Date.now() >= connection.lease.expiresAt)
+      this.close(connection, 'CANCELLED', 'AUTH_EXPIRED')
     if (connection.state.kind === 'closing') return
     const now = performance.now()
     const size = typeof message === 'string' ? Buffer.byteLength(message) : message.byteLength
@@ -229,13 +237,24 @@ export class BunRelayRuntime {
         connection.state.record.session.receive(connection.state.role, message, now)
         return
       }
+      if (connection.admissionAbort) throw new Error('Admission already in progress')
       const control = parseClientControl(message)
       if (connection.state.kind === 'new') {
         if (now >= connection.deadline || this.draining) {
           this.close(connection, 'CANCELLED')
           return
         }
-        this.admit(connection, control, now)
+        if (this.options.admission && !(await this.authorize(connection, control))) return
+        if (connection.state.kind !== 'new') return
+        if (
+          performance.now() >= connection.deadline ||
+          this.draining ||
+          (connection.lease && Date.now() >= connection.lease.expiresAt)
+        ) {
+          this.close(connection, 'CANCELLED')
+          return
+        }
+        this.admit(connection, control, performance.now())
       } else if (connection.state.kind === 'listener' && control.type === 'cancel') {
         const record = this.sessions.get(control.sessionId)
         // A remote close/expiry can win the race with the desktop's cancel message.
@@ -251,6 +270,55 @@ export class BunRelayRuntime {
     } catch {
       this.protocolErrors++
       this.close(connection, 'PROTOCOL_ERROR')
+    }
+  }
+
+  private async authorize(connection: Connection, message: ClientControl): Promise<boolean> {
+    const policy = this.options.admission
+    if (!policy) return true
+    if (
+      !['listen', 'connect', 'attach'].includes(message.type) ||
+      !('credential' in message) ||
+      !message.credential
+    ) {
+      this.close(connection, 'CANCELLED', 'AUTH_DENIED')
+      return false
+    }
+    const controller = new AbortController()
+    connection.admissionAbort = controller
+    try {
+      const targetId =
+        message.type === 'listen'
+          ? createHash('sha256').update(targetKeyDomain).update(message.hostKey).digest('hex')
+          : message.type === 'connect'
+            ? message.targetId
+            : this.sessions.get(message.sessionId)?.target.id
+      if (!targetId) throw new Error('Relay authorization denied')
+      const lease = await policy.authorize(
+        {
+          credential: message.credential,
+          action: message.type,
+          targetId,
+          ...(message.type === 'attach' ? { sessionId: message.sessionId } : {}),
+        },
+        controller.signal,
+      )
+      if (connection.state.kind !== 'new' || controller.signal.aborted) return false
+      if (performance.now() >= connection.deadline || this.draining || !validNewLease(lease, Date.now()))
+        throw new Error('Relay authorization denied')
+      // No await between checking this identity's capacity and reserving its slot.
+      const used = [...this.connections].filter((peer) => peer.lease?.subject === lease.subject).length
+      if (used >= policy.maxConnectionsPerSubject) {
+        this.close(connection, 'RESOURCE_EXHAUSTED')
+        return false
+      }
+      connection.lease = { subject: lease.subject, expiresAt: lease.expiresAt }
+      return true
+    } catch {
+      this.close(connection, 'CANCELLED', 'AUTH_DENIED')
+      return false
+    } finally {
+      connection.admissionAbort = undefined
     }
   }
 
@@ -365,6 +433,7 @@ export class BunRelayRuntime {
     if (connection.state.kind === 'closing') return
     const previous = connection.state
     connection.state = { kind: 'closing' }
+    connection.admissionAbort?.abort()
     connection.deadline = performance.now() + this.config.closeGraceMs
     if (previous.kind === 'data') previous.record.session.close(reason)
     else if (previous.kind === 'listener') {
@@ -398,7 +467,9 @@ export class BunRelayRuntime {
           connection.socket?.terminate()
           this.forget(connection)
         }
-      } else if (connection.state.kind === 'new' && now >= connection.deadline)
+      } else if (connection.lease && Date.now() >= connection.lease.expiresAt)
+        this.close(connection, 'CANCELLED', 'AUTH_EXPIRED')
+      else if (connection.state.kind === 'new' && now >= connection.deadline)
         this.close(connection, 'CANCELLED')
       else if (connection.sender && !connection.sender.healthy(now, this.config.stallMs))
         this.close(connection, 'STALLED')

@@ -41,6 +41,7 @@ bun run smoke:relay wss://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/v1/relay
 ```
 
 生产客户端保存该 HTTPS origin，通过 `/v1/relay` 使用 WSS；无需更换 QR 结构。
+需要限定使用者时，配置[外部接入授权](../../docs/authorization.md)，凭证放在 Worker 运行时 secret 中；Build secrets 不会自动注入运行时。
 可以按 Cloudflare 官方流程绑定自定义域名。`/healthz` 和 `/readyz` 仅检查入口，不证明会话容量充足；
 容量满时 upgrade 返回 503。正式部署仍需配置账户级用量限制和入口访问策略，资源限制只作用于当前 DO。
 

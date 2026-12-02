@@ -1,3 +1,4 @@
+import { admissionFromEnvironment } from '../auth/external.js'
 import { readEnvironment } from '../config.js'
 import { BunRelayRuntime } from './runtime.js'
 
@@ -6,6 +7,7 @@ const runtime = new BunRelayRuntime({
   hostname: settings.hostname,
   port: settings.port,
   config: settings.config,
+  admission: admissionFromEnvironment(process.env),
   ...(settings.certFile && settings.keyFile
     ? { tls: { cert: Bun.file(settings.certFile), key: Bun.file(settings.keyFile) } }
     : {}),

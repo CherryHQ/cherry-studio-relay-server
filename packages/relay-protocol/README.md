@@ -16,6 +16,8 @@ parseRelayReady 只检查形状；连接 owner 用 assertReadyMatches 对照已�
 parseClientControl / parseServerControl 严格校验 4 KiB 以内的会合 JSON，
 包含 listen/connect/attach/start/cancel 及对应响应，见[会合协议](../../docs/runtime.md#2-最小会合)。
 会话生命周期、票据生成与消费、限流和实际网络行为由 runtime 负责。
+listen/connect/attach 可带 `credential`，最多 2048 个非空白 ASCII 字符，其他消息不接受该字段。
+该扩展不改变默认开放模式；启用时三种角色均须获得[外部授权](../../docs/authorization.md)。
 
 `parseRelayProbe` 单独校验可选的 `{v:1,type:"probe"|"probe_ack",nonce}` 文本收包回执。
 nonce 为 128-bit 随机值的小写 hex，只用于验证 socket 输出已被读取，不是 DATA ACK 或业务认证。

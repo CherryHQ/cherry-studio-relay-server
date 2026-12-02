@@ -10,3 +10,5 @@ coverage/
 !.env.example
 deploy/docker/runtime.env
 .wrangler/
+
+.dev.vars*

@@ -71,6 +71,39 @@ afterEach(() => {
   for (const controller of controllers.splice(0)) controller.abort()
 })
 
+test('relay credentials are snapshotted only into admission, never the URL or start message', async () => {
+  for (const attach of [false, true]) {
+    const h = fixture({ credential: 'relay-only-token' })
+    const connecting = attach
+      ? attachRelayStream(offer, h.options)
+      : connectRelayStream('01'.repeat(32), h.options)
+    h.options.credential = 'replacement-token'
+    h.socket.open()
+    expect(h.urls).toEqual(['wss://relay.example/v1/relay'])
+    const admission = JSON.parse(h.socket.sent[0] as string)
+    expect(admission.type).toBe(attach ? 'attach' : 'connect')
+    expect(admission.credential).toBe('relay-only-token')
+    h.socket.receive(JSON.stringify(pending))
+    expect(JSON.parse(h.socket.sent[1] as string)).toEqual({
+      v: 1,
+      type: 'start',
+      sessionId: 'session',
+      ownerEpoch: 'epoch',
+    })
+    h.socket.receive(JSON.stringify(ready))
+    await connecting
+  }
+})
+
+test('invalid relay credentials are rejected before opening a socket', async () => {
+  for (const credential of ['', 'has space', 'x'.repeat(2049)]) {
+    const h = fixture({ credential })
+    await expect(connectRelayStream('01'.repeat(32), h.options)).rejects.toThrow('Invalid relay credential')
+    await expect(attachRelayStream(offer, h.options)).rejects.toThrow('Invalid relay credential')
+    expect(h.urls).toHaveLength(0)
+  }
+})
+
 test('transport receipts during rendezvous are answered without accepting a stream early', async () => {
   const h = fixture()
   const connecting = connectRelayStream('01'.repeat(32), h.options)

@@ -1,10 +1,11 @@
 import { bytesToHex, rendezvousPath } from '@cherrystudio/relay-protocol'
 import { DurableObject } from 'cloudflare:workers'
 
+import { type AdmissionEnvironment, admissionFromEnvironment } from '../auth/external.js'
 import { type DiagnosticFields, failureDetails } from './diagnostics.js'
 import { DurableRelayRuntime } from './runtime.js'
 
-interface Env {
+interface Env extends AdmissionEnvironment {
   RELAY: DurableObjectNamespace<RelayObject>
   RELAY_CONFIG?: string
 }
@@ -51,6 +52,7 @@ export class RelayObject extends DurableObject<Env> {
         log: (event, fields) => this.log(event, fields),
       },
       overrides,
+      admissionFromEnvironment(env),
     )
     ctx.blockConcurrencyWhile(async () => {
       this.alarmAt = await ctx.storage.getAlarm()

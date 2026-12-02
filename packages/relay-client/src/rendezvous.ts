@@ -24,6 +24,9 @@ export interface RelayConnectOptions {
   readonly timeoutMs?: number
   /** Development only; never permits cleartext connections outside loopback. */
   readonly allowLoopbackHttp?: boolean
+  /** Short-lived relay-only credential, issued for this trusted Relay origin and operation.
+   * Never pass a product access/refresh token. The connection owner obtains and refreshes it. */
+  readonly credential?: string
 }
 
 export function connectRelayStream(targetId: string, options: RelayConnectOptions): Promise<RelayStream> {
@@ -62,7 +65,14 @@ async function rendezvous(
     throw new RelayProtocolError('Invalid rendezvous timeout')
   }
   const origin = canonicalRelayOrigin(options.origin, options.allowLoopbackHttp)
-  const encoded = JSON.stringify(parseClientControl(JSON.stringify(request)))
+  const encoded = JSON.stringify(
+    parseClientControl(
+      JSON.stringify({
+        ...request,
+        ...(options.credential === undefined ? {} : { credential: options.credential }),
+      }),
+    ),
+  )
   const socket = createSocket(`${origin.replace(/^http/, 'ws')}${rendezvousPath}`)
   return new Promise((resolve, reject) => {
     let settled = false

@@ -3,6 +3,7 @@ import { type CloseReason, isCloseReason, RelayProtocolError } from './errors.js
 
 export const rendezvousPath = '/v1/relay'
 export const maxRendezvousBytes = 4096
+export const maxRelayCredentialBytes = 2048
 /** Hash UTF-8(targetKeyDomain + hostKey) with SHA-256 to obtain the public targetId. */
 export const targetKeyDomain = 'cherry-relay-target-v1\0'
 
@@ -10,14 +11,15 @@ export type RelaySelection = Omit<RelayReady, 'v' | 'type'>
 export type RelayRole = 'desktop' | 'app'
 
 export type ClientControl =
-  | { readonly v: 1; readonly type: 'listen'; readonly hostKey: string }
-  | { readonly v: 1; readonly type: 'connect'; readonly targetId: string }
+  | { readonly v: 1; readonly type: 'listen'; readonly hostKey: string; readonly credential?: string }
+  | { readonly v: 1; readonly type: 'connect'; readonly targetId: string; readonly credential?: string }
   | {
       readonly v: 1
       readonly type: 'attach'
       readonly sessionId: string
       readonly ownerEpoch: string
       readonly ticket: string
+      readonly credential?: string
     }
   | { readonly v: 1; readonly type: 'start'; readonly sessionId: string; readonly ownerEpoch: string }
   | { readonly v: 1; readonly type: 'cancel'; readonly sessionId: string }
@@ -82,23 +84,37 @@ function hex(value: unknown): string {
   return value
 }
 
+function admissionKeys(value: Record<string, unknown>, names: string[]): { credential?: string } {
+  if (!Object.hasOwn(value, 'credential')) {
+    keys(value, names)
+    return {}
+  }
+  keys(value, [...names, 'credential'])
+  const credential = value.credential
+  if (
+    typeof credential !== 'string' ||
+    credential.length > maxRelayCredentialBytes ||
+    !/^[!-~]+$/.test(credential)
+  )
+    throw new RelayProtocolError('Invalid relay credential')
+  return { credential }
+}
+
 export function parseClientControl(json: string): ClientControl {
   const value = record(json)
   switch (value.type) {
     case 'listen':
-      keys(value, ['hostKey'])
-      return { v: 1, type: 'listen', hostKey: hex(value.hostKey) }
+      return { v: 1, type: 'listen', hostKey: hex(value.hostKey), ...admissionKeys(value, ['hostKey']) }
     case 'connect':
-      keys(value, ['targetId'])
-      return { v: 1, type: 'connect', targetId: hex(value.targetId) }
+      return { v: 1, type: 'connect', targetId: hex(value.targetId), ...admissionKeys(value, ['targetId']) }
     case 'attach':
-      keys(value, ['sessionId', 'ownerEpoch', 'ticket'])
       return {
         v: 1,
         type: 'attach',
         sessionId: id(value.sessionId),
         ownerEpoch: id(value.ownerEpoch),
         ticket: hex(value.ticket),
+        ...admissionKeys(value, ['sessionId', 'ownerEpoch', 'ticket']),
       }
     case 'start':
       keys(value, ['sessionId', 'ownerEpoch'])
