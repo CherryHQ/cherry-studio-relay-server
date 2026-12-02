@@ -3,6 +3,7 @@ name: Container
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,14 +12,20 @@ jobs:
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+      pull-image: ${{ steps.registry.outputs.pull-image }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
       - run: bun run build
-      - run: docker build -f deploy/docker/Dockerfile -t cherry-relay:check .
+      - run: node --test scripts/relay-gitops.test.cjs
+      - run: docker build --platform linux/amd64 -f deploy/docker/Dockerfile -t cherry-relay:check .
       - run: bun run check:container cherry-relay:check
       - name: Validate deployment configurations
         env:
@@ -31,3 +38,73 @@ jobs:
           docker compose -f deploy/docker/compose.yml -f deploy/docker/compose.caddy.yml config --quiet
           docker compose -f deploy/docker/compose.yml -f deploy/cloudflare-tunnel/compose.yml config --quiet
           docker compose -f deploy/docker/compose.yml -f deploy/docker/compose.caddy.yml run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
+      - name: Resolve registry configuration
+        id: registry
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/github-script@v8
+        env:
+          REGISTRY_HOST: ${{ vars.CONTAINER_REGISTRY_HOST }}
+          REGISTRY_PULL_HOST: ${{ vars.CONTAINER_REGISTRY_PULL_HOST }}
+          REGISTRY_NAMESPACE: ${{ vars.CONTAINER_REGISTRY_NAMESPACE || 'cherry' }}
+          REGISTRY_USERNAME: ${{ secrets.CONTAINER_REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.CONTAINER_REGISTRY_PASSWORD }}
+          GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+        with:
+          script: |
+            const { resolveRegistry } = require('./scripts/relay-gitops.cjs')
+            const { REGISTRY_USERNAME, REGISTRY_PASSWORD, GITOPS_TOKEN } = process.env
+            if (!REGISTRY_USERNAME || !REGISTRY_PASSWORD || !GITOPS_TOKEN) {
+              throw new Error('Missing CONTAINER_REGISTRY_USERNAME, CONTAINER_REGISTRY_PASSWORD or GITOPS_TOKEN')
+            }
+            const registry = resolveRegistry(process.env, context.repo.repo)
+            core.setOutput('push-image', registry.pushImage)
+            core.setOutput('pull-image', registry.pullImage)
+      - name: Log in to ACR
+        if: steps.registry.outcome == 'success'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.CONTAINER_REGISTRY_HOST }}
+          username: ${{ secrets.CONTAINER_REGISTRY_USERNAME }}
+          password: ${{ secrets.CONTAINER_REGISTRY_PASSWORD }}
+      - name: Publish tested image
+        id: publish
+        if: steps.registry.outcome == 'success'
+        env:
+          PUSH_IMAGE: ${{ steps.registry.outputs.push-image }}
+        run: |
+          image="$PUSH_IMAGE:sha-$GITHUB_SHA"
+          docker tag cherry-relay:check "$image"
+          docker push "$image"
+          reference=$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')
+          digest="${reference#"$PUSH_IMAGE@"}"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  update-gitops:
+    needs: container
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: cherry-studio-relay-server-gitops-main
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Update Shanghai Relay digest
+        uses: actions/github-script@v8
+        env:
+          IMAGE_DIGEST: ${{ needs.container.outputs.digest }}
+          IMAGE_REPOSITORY: ${{ needs.container.outputs.pull-image }}
+          SOURCE_TOKEN: ${{ github.token }}
+        with:
+          github-token: ${{ secrets.GITOPS_TOKEN }}
+          script: |
+            const { updateGitOps } = require('./scripts/relay-gitops.cjs')
+            await updateGitOps({
+              github, context, core,
+              digest: process.env.IMAGE_DIGEST,
+              imageRepository: process.env.IMAGE_REPOSITORY,
+              sourceToken: process.env.SOURCE_TOKEN,
+            })
