@@ -16,6 +16,7 @@ bun start
 
 默认监听 `127.0.0.1:8787`。`GET /healthz` 检查进程，`GET /readyz` 在排空时返回 503。
 WebSocket 入口为 `/v1/relay`，拒绝查询参数；凭据只放入 TLS 通道中的控制消息。
+官方入口另需访问许可，见[第 3 节](#3-官方入口的访问许可)。
 生产客户端使用 `wss`，TLS 可以由 Bun 或已有反向代理终止。
 
 ```sh
@@ -65,7 +66,47 @@ ticket 只对当前 runtime 代际、当前 session 的桌面角色有效，成�
 reason 使用固定值，包括 `INVALID_TICKET`、`TARGET_BUSY`、`TARGET_OFFLINE` 或协议的 CloseReason，
 不回显凭据或原始输入。ready 后尽可能先发送二进制 CLOSE；拥塞时以 socket 关闭为最终结果。
 
-## 3. 运行限制与观测
+## 3. 官方入口的访问许可
+
+官方托管入口在 upgrade 之前验证访问许可（access grant），许可缺失或无效返回 401，不建立 WebSocket。
+官方部署使用独立入口（Cloudflare `src/cloudflare/official.ts`，`bun run deploy:cloudflare`），
+下列两个变量对它是必需项：缺失、为空或格式错误时每次 upgrade 返回 503，绝不接受未认证连接。
+自建部署不设置这些变量，保持上述会合流程不变，不需要签发服务；也可以同时设置两者来选择启用许可。
+
+| 配置                      | 含义                                                         |
+| ------------------------- | ------------------------------------------------------------ |
+| `RELAY_GRANT_AUDIENCE`    | 本入口的规范 origin，例如 `https://relay.example.com`        |
+| `RELAY_GRANT_PUBLIC_KEYS` | 签发方 Ed25519 公钥，32 字节小写 hex，逗号分隔，最多 8 个用于轮换 |
+
+自建部署中两个变量必须同时设置；空值视同未设置，与 TLS 变量一致。只设一个或格式错误时不会退化为开放接入：
+Bun 启动失败；Cloudflare Worker 没有启动阶段，部署仍会成功，但每次 upgrade 返回 503
+并输出 `grant_policy_invalid` 日志。官方入口连两者都未设置也按此失败。Cloudflare 部署把它们设为 Worker 变量，许可在 Worker 中检查，被拒连接不会进入 DO。
+
+客户端通过 `Sec-WebSocket-Protocol` 同时提供 `cherry-relay.v1` 和 `cherry-relay.grant.<grant>`，
+可用 `relay-protocol` 的 `accessGrantProtocols(grant)` 生成；`relay-client` 的 `accessGrant` 选项会自动传入。
+服务只选择 `cherry-relay.v1`，从不回显许可；只带许可而缺少 `cherry-relay.v1` 返回 400。
+许可不进入 URL、控制消息、日志或指标。listen、connect 和 attach 的每次 upgrade 都需要许可。
+
+许可格式为 `base64url(payload) "." base64url(signature)`，均无填充，总长不超过 1024 字符。
+payload 是 UTF-8 JSON：`{v:1,aud,exp,nbf?,iat?,sub?}`，时间为 Unix 秒；出现未知字段即拒绝，
+避免 runtime 无法执行的策略被静默放行。`aud` 规范化后必须等于 `RELAY_GRANT_AUDIENCE` 的规范 origin
+（末尾 `/`、主机名大小写和默认端口不影响比较），`sub` 仅供签发方审计。
+签名为 Ed25519(`UTF-8("cherry-relay-grant-v1\0" + payload 段)`)，签发方持有私钥，runtime 只持公钥。
+`exp` 和 `nbf` 允许 60 秒时钟偏差。
+
+许可只在接入时检查一次：已接受的在线入口和数据流不因许可到期而断开，仍受空闲、停滞和速率限制约束；
+客户端重连时提供新许可。许可是可重放的 bearer 凭据，签发方应使用较短有效期，客户端只把它发送给对应 origin。
+缺失、格式错误、audience 不符、过期、未生效或签名无效统一返回 401，不区分具体原因。
+Bun runtime 在签名验证前先扣减 upgrade 速率预算，`getStats().grantRejections` 统计被拒次数。
+Cloudflare Worker 没有跨请求的 upgrade 预算，伪造许可的签名验证（每个公钥一次）由 Worker CPU 承担；
+需要时用 Cloudflare 的 WAF 或速率限制规则约束 `/v1/relay`。
+
+`relay-client` 设置 `accessGrant` 时，若服务在 open 前拒绝 upgrade，抛出 `RelayAccessGrantError`（`upgrade_refused`）。
+浏览器隐藏 401 状态，因此该错误同时提示许可无效和工厂未传 protocols 两种原因，网络失败也会表现相同。
+若 socket 已 open 但所选协议不是 `cherry-relay.v1`，说明工厂丢弃了 protocols，抛出 `protocols_not_forwarded`。
+错误信息不包含许可。
+
+## 4. 运行限制与观测
 
 以下是初始资源保护值，不是经过云压测认证的容量承诺。环境变量可收紧或调整：
 

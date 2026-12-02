@@ -3,6 +3,22 @@ export type { RelayReady } from './control.js'
 export { closeReasons, RelayProtocolError } from './errors.js'
 export type { CloseReason } from './errors.js'
 export { decodeFrame, encodeFrame } from './frame.js'
+export {
+  accessGrantClockSkewSeconds,
+  accessGrantDomain,
+  accessGrantProtocolPrefix,
+  accessGrantProtocols,
+  accessGrantSigningInput,
+  base64UrlDecode,
+  base64UrlEncode,
+  decodeAccessGrant,
+  encodeAccessGrant,
+  encodeAccessGrantPayload,
+  maxAccessGrantBytes,
+  parseOfferedSubprotocols,
+  relaySubprotocol,
+} from './grant.js'
+export type { AccessGrantClaims, DecodedAccessGrant, OfferedSubprotocols } from './grant.js'
 export type { AckFrame, CloseFrame, DataFrame, RelayFrame } from './frame.js'
 export {
   defaultRelayLimits,

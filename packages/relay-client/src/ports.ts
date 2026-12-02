@@ -16,6 +16,9 @@ export interface RelaySocket {
 
 /** The factory must not follow redirects to another origin and must deliver events asynchronously. */
 export interface RelayWebSocket extends RelaySocket {
+  /** Subprotocol the server selected, as on native WebSocket. With an access grant, rendezvous
+   * requires `cherry-relay.v1` here, which proves the factory forwarded the protocols. */
+  readonly protocol?: string | undefined
   // biome-ignore lint/suspicious/noConfusingVoidType: Browser send returns void; adapters may report acceptance.
   send(data: string | Uint8Array<ArrayBuffer>): void | number
   addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void
@@ -24,7 +27,10 @@ export interface RelayWebSocket extends RelaySocket {
   removeEventListener(type: 'open' | 'close' | 'error', listener: () => void): void
 }
 
-export type RelaySocketFactory = (url: string) => RelayWebSocket
+/** protocols is passed only when connecting with an access grant; forward it unchanged to the
+ * native WebSocket constructor and never log it, because it carries the bearer grant. A factory
+ * that ignores it fails rendezvous with RelayAccessGrantError rather than connecting without a grant. */
+export type RelaySocketFactory = (url: string, protocols?: readonly string[]) => RelayWebSocket
 
 export interface ProofSigner {
   sha256(bytes: Uint8Array): Promise<Uint8Array>

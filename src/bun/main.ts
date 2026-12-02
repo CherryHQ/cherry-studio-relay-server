@@ -1,16 +1,21 @@
 import { readEnvironment } from '../config.js'
+import { AccessGrantVerifier } from '../core/grant.js'
 import { BunRelayRuntime } from './runtime.js'
 
 const settings = readEnvironment(process.env)
+const accessGrant = settings.accessGrant && (await AccessGrantVerifier.create(settings.accessGrant))
 const runtime = new BunRelayRuntime({
   hostname: settings.hostname,
   port: settings.port,
   config: settings.config,
+  ...(accessGrant ? { accessGrant } : {}),
   ...(settings.certFile && settings.keyFile
     ? { tls: { cert: Bun.file(settings.certFile), key: Bun.file(settings.keyFile) } }
     : {}),
 })
-console.log(`Cherry Relay listening at ${runtime.server.url}`)
+console.log(
+  `Cherry Relay listening at ${runtime.server.url}${accessGrant ? ` (access grants required for ${accessGrant.audience})` : ''}`,
+)
 
 const stop = () => {
   void runtime

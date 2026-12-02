@@ -17,6 +17,8 @@ const mf = new Miniflare(
     // stdout is the test driver's JSON command channel; Worker diagnostics belong on stderr.
     handleStructuredLogs: ({ message }) => process.stderr.write(`${message}\n`),
     durableObjects: { RELAY: { className: 'RelayObject', useSQLite: true } },
+    // Optional JSON object of string bindings, e.g. the official deployment's grant policy.
+    bindings: process.argv[3] ? JSON.parse(process.argv[3]) : {},
   }),
 )
 const output = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)

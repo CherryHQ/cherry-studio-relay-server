@@ -5,8 +5,11 @@ import {
   type CloseReason,
   frameHeaderBytes,
   maxRendezvousBytes,
+  type OfferedSubprotocols,
   parseClientControl,
+  parseOfferedSubprotocols,
   type RelayRole,
+  relaySubprotocol,
   rendezvousPath,
   type ServerControl,
   targetKeyDomain,
@@ -15,6 +18,7 @@ import type { Server, ServerWebSocket, TLSOptions } from 'bun'
 
 import { type RuntimeConfig, runtimeConfig } from '../config.js'
 import { BufferBudget, BufferedSender, RateBudget } from '../core/forwarding.js'
+import type { AccessGrantVerifier } from '../core/grant.js'
 import type { RelayPeer } from '../core/ports.js'
 import { RelaySession } from '../core/session.js'
 
@@ -54,6 +58,8 @@ export interface BunRelayOptions {
   readonly port?: number
   readonly tls?: TLSOptions
   readonly config?: Partial<RuntimeConfig>
+  /** Official endpoint only: every upgrade needs a valid grant. Omit for self-hosted admission. */
+  readonly accessGrant?: AccessGrantVerifier
 }
 
 export class BunRelayRuntime {
@@ -68,6 +74,7 @@ export class BunRelayRuntime {
   private readonly incomingBytes: RateBudget
   private readonly incomingFrames: RateBudget
   private readonly ticker: ReturnType<typeof setInterval>
+  private readonly accessGrant: AccessGrantVerifier | undefined
   private draining = false
   private stopping: Promise<void> | undefined
   private onDrained: (() => void) | undefined
@@ -75,6 +82,7 @@ export class BunRelayRuntime {
   private rejectedConnections = 0
   private protocolErrors = 0
   private rateRejections = 0
+  private grantRejections = 0
   private sessionsCreated = 0
   private sessionsClosed = 0
   private receivedBytes = 0n
@@ -82,6 +90,7 @@ export class BunRelayRuntime {
 
   constructor(options: BunRelayOptions = {}) {
     this.config = runtimeConfig(options.config)
+    this.accessGrant = options.accessGrant
     this.bufferBudget = new BufferBudget(this.config.maxTotalBufferBytes)
     const now = performance.now()
     this.upgrades = new RateBudget(this.config.connectionsPerSecond, now)
@@ -106,31 +115,25 @@ export class BunRelayRuntime {
         if (url.pathname !== rendezvousPath) return new Response('Not found', { status: 404 })
         if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
           return new Response('WebSocket required', { status: 426 })
-        if (this.draining || this.connections.size >= this.config.maxConnections) {
-          this.rejectedConnections++
-          return new Response('Relay unavailable', { status: 503 })
+        let offered: OfferedSubprotocols
+        try {
+          offered = parseOfferedSubprotocols(request.headers.get('sec-websocket-protocol'))
+        } catch {
+          return new Response('Invalid WebSocket subprotocol', { status: 400 })
         }
-        const time = performance.now()
-        if (!this.upgrades.take(1, time)) {
+        const unavailable = this.unavailable()
+        if (unavailable) return unavailable
+        // Spend the upgrade budget before signature work so floods of bad grants stay bounded.
+        if (!this.upgrades.take(1, performance.now())) {
           this.rejectedConnections++
           return new Response('Connection rate exceeded', { status: 429 })
         }
-        // Reserve before upgrade, not in open(): concurrent pending upgrades count toward the cap.
-        const connection: Connection = {
-          socket: undefined,
-          sender: undefined,
-          state: { kind: 'new' },
-          deadline: time + this.config.handshakeMs,
-          frames: new RateBudget(this.config.framesPerSecond, time),
-          bytes: new RateBudget(this.config.bytesPerSecond, time),
-        }
-        this.connections.add(connection)
-        if (server.upgrade(request, { data: { connection } })) {
-          this.acceptedConnections++
-          return
-        }
-        this.connections.delete(connection)
-        return new Response('Upgrade failed', { status: 400 })
+        if (!this.accessGrant) return this.upgrade(request, server, offered)
+        return this.accessGrant.verify(offered.grant, Date.now()).then((rejection) => {
+          if (!rejection) return this.upgrade(request, server, offered)
+          this.grantRejections++
+          return new Response('Access grant rejected', { status: 401 })
+        })
       },
       websocket: {
         perMessageDeflate: false,
@@ -163,6 +166,41 @@ export class BunRelayRuntime {
       ),
     )
     this.ticker.unref()
+  }
+
+  private unavailable(): Response | undefined {
+    if (!this.draining && this.connections.size < this.config.maxConnections) return undefined
+    this.rejectedConnections++
+    return new Response('Relay unavailable', { status: 503 })
+  }
+
+  private upgrade(
+    request: Request,
+    server: Server<SocketData>,
+    offered: OfferedSubprotocols,
+  ): Response | undefined {
+    // Recheck after grant verification awaited: draining or capacity may have changed meanwhile.
+    const unavailable = this.unavailable()
+    if (unavailable) return unavailable
+    const time = performance.now()
+    // Reserve before upgrade, not in open(): concurrent pending upgrades count toward the cap.
+    const connection: Connection = {
+      socket: undefined,
+      sender: undefined,
+      state: { kind: 'new' },
+      deadline: time + this.config.handshakeMs,
+      frames: new RateBudget(this.config.framesPerSecond, time),
+      bytes: new RateBudget(this.config.bytesPerSecond, time),
+    }
+    this.connections.add(connection)
+    // Select explicitly: Bun otherwise echoes the first offered entry, which may be the bearer grant.
+    const headers = offered.relay ? { 'Sec-WebSocket-Protocol': relaySubprotocol } : undefined
+    if (server.upgrade(request, { data: { connection }, ...(headers ? { headers } : {}) })) {
+      this.acceptedConnections++
+      return undefined
+    }
+    this.connections.delete(connection)
+    return new Response('Upgrade failed', { status: 400 })
   }
 
   private open(socket: ServerWebSocket<SocketData>): void {
@@ -431,6 +469,7 @@ export class BunRelayRuntime {
       sessionsClosed: this.sessionsClosed,
       protocolErrors: this.protocolErrors,
       rateRejections: this.rateRejections,
+      grantRejections: this.grantRejections,
       receivedBytes: this.receivedBytes.toString(),
       sentBinaryBytes: this.sentBinaryBytes.toString(),
     }

@@ -27,4 +27,9 @@ Cloudflare 适配器使用该扩展约束平台发送缓冲；二进制帧格式
 采用该机制的调用方需负责 challenge 有效性、用途及权限判断；基础会合流程不强制使用此工具，
 也不因为有证明编码就要求建设设备登记或用户凭证服务。
 
+访问许可工具只用于启用许可的官方入口：`accessGrantProtocols` 生成客户端的 WebSocket protocols 参数，
+`parseOfferedSubprotocols` 解析请求头，`decodeAccessGrant` 只做结构校验，签名、audience 和有效期由 runtime 验证。
+`encodeAccessGrantPayload` / `accessGrantSigningInput` / `encodeAccessGrant` 供签发方生成许可，格式见
+[runtime 文档](../../docs/runtime.md#3-官方入口的访问许可)。
+
 此包补充 remote-protocol 的 Relay 外层契约，不替代配对、Agent、配置或上传协议。

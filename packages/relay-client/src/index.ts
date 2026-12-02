@@ -8,6 +8,6 @@ export type {
   SignedRelayRequest,
 } from './ports.js'
 export { signRelayRequest } from './relayRequests.js'
-export { attachRelayStream, connectRelayStream } from './rendezvous.js'
-export type { RelayConnectOptions } from './rendezvous.js'
+export { attachRelayStream, connectRelayStream, RelayAccessGrantError } from './rendezvous.js'
+export type { RelayAccessGrantFailure, RelayConnectOptions } from './rendezvous.js'
 export { respondToRelayProbe } from './probe.js'
