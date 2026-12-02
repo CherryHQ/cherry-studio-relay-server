@@ -14,6 +14,12 @@ const inbound = await attachRelayStream(offer, { origin, createSocket, signal, l
 两个入口验证 HTTPS origin、会话、epoch 和 limits，在 ready 回调内同步安装二进制接收器。
 默认总超时 15 秒，可通过 timeoutMs 收紧；AbortSignal 在成功后仍控制返回流的生命周期。
 桌面长连接的 listen、offer 分发和重连仍由产品连接 owner 负责。
+连接官方入口时传入 `accessGrant`，会以 `createSocket(url, protocols)` 调用工厂，工厂须把 protocols
+原样交给原生 WebSocket 且不记录；自建入口省略该选项，工厂仍只收到 url。
+返回的 socket 应暴露原生 `protocol`：设置许可后，它不是 `cherry-relay.v1` 即以
+`RelayAccessGrantError('protocols_not_forwarded')` 失败；upgrade 在 open 前被拒则为 `upgrade_refused`。
+桌面 listen 连接自行用 `accessGrantProtocols(grant)` 打开 socket，见
+[runtime 文档](../../docs/runtime.md#3-官方入口的访问许可)。
 Cloudflare DO 会发送可选的随机收包回执，connect/attach 和 RelayStream 自动应答。
 桌面 listener 在 `parseServerControl` 前调用 `respondToRelayProbe(socket, text)`，返回 true 时停止会合解析。
 回执不进入业务流、不推进 DATA/ACK 计数；socket 的 send 必须同时支持文本和二进制。

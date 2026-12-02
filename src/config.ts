@@ -5,6 +5,8 @@ import {
   validateRelayLimits,
 } from '@cherrystudio/relay-protocol'
 
+import { type AccessGrantPolicy, accessGrantPolicy } from './core/grant.js'
+
 export interface RuntimeConfig {
   readonly limits: RelayLimits
   readonly maxConnections: number
@@ -76,6 +78,23 @@ export function runtimeConfig(overrides: Partial<RuntimeConfig> = {}): Readonly<
   return Object.freeze(result)
 }
 
+/** Grants are required only when both variables are set; self-hosted relays leave both unset.
+ * Blank values count as unset, as for the TLS variables. Setting just one is a configuration
+ * error, never a silent fallback to open admission. */
+export function readAccessGrantPolicy(env: {
+  readonly RELAY_GRANT_AUDIENCE?: string | undefined
+  readonly RELAY_GRANT_PUBLIC_KEYS?: string | undefined
+}): AccessGrantPolicy | undefined {
+  const audience = env.RELAY_GRANT_AUDIENCE?.trim() || undefined
+  const keys = env.RELAY_GRANT_PUBLIC_KEYS?.trim() || undefined
+  if (audience === undefined && keys === undefined) return undefined
+  if (!audience || !keys) throw new Error('Configure both RELAY_GRANT_AUDIENCE and RELAY_GRANT_PUBLIC_KEYS')
+  return accessGrantPolicy(
+    audience,
+    keys.split(',').map((key) => key.trim()),
+  )
+}
+
 /** Environment parsing stays outside the portable session code. No implicit platform globals. */
 export function readEnvironment(env: Record<string, string | undefined>) {
   const number = (name: string, fallback: number, min = 1, max = 2 ** 31 - 1): number => {
@@ -108,5 +127,6 @@ export function readEnvironment(env: Record<string, string | undefined>) {
     certFile,
     keyFile,
     config: runtimeConfig(overrides),
+    accessGrant: readAccessGrantPolicy(env),
   }
 }

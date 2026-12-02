@@ -127,6 +127,15 @@ Workers 原生接收消息上限由平台控制，应用在回调中拒绝超过
 输出预算不代表整个 isolate RSS、平台接收队列或 TCP/TLS 内存的上限。
 容量与费用需要云端实测，不能把本地 smoke 当作负载测试。
 
+## 官方入口访问许可
+
+自建部署无需设置。官方入口在 Worker 变量中同时设置 `RELAY_GRANT_AUDIENCE` 和
+`RELAY_GRANT_PUBLIC_KEYS`，Worker 在转发给 DO 之前验证 `Sec-WebSocket-Protocol` 中的访问许可，
+无效时返回 401。格式与客户端要求见 [runtime 文档](../../docs/runtime.md#3-官方入口的访问许可)。
+公钥不是机密，也可以作为普通 `vars`。两个都为空视同未设置；只设一个或格式错误时部署仍会成功，
+但每次 upgrade 返回 503 并记录 `grant_policy_invalid`，不会放行。
+Worker 不按 isolate 限制 upgrade 速率，伪造许可的验证消耗 Worker CPU，需要时在 Cloudflare 配置速率限制规则。
+
 ## 验证
 
 配对后掉线、反复重连、休眠恢复异常的日志采集与判断步骤见

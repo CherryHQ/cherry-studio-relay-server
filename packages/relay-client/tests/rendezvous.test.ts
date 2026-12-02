@@ -1,13 +1,27 @@
 import { afterEach, expect, test } from 'bun:test'
 
-import { defaultRelayLimits, encodeFrame, type RelayOffer } from '@cherrystudio/relay-protocol'
+import {
+  accessGrantProtocols,
+  defaultRelayLimits,
+  encodeAccessGrant,
+  encodeAccessGrantPayload,
+  encodeFrame,
+  type RelayOffer,
+  relaySubprotocol,
+} from '@cherrystudio/relay-protocol'
 import { defaultLogger } from '@libp2p/logger'
 
-import { attachRelayStream, connectRelayStream, type RelayConnectOptions } from '../src/index.js'
+import {
+  attachRelayStream,
+  connectRelayStream,
+  RelayAccessGrantError,
+  type RelayConnectOptions,
+} from '../src/index.js'
 
 class Socket {
   private readonly events = new EventTarget()
   binaryType = ''
+  protocol: string | undefined
   readyState = 0
   bufferedAmount = 0
   readonly sent: (string | Uint8Array)[] = []
@@ -20,7 +34,8 @@ class Socket {
     this.readyState = 3
     this.events.dispatchEvent(new Event('close'))
   }
-  open() {
+  open(protocol?: string) {
+    this.protocol = protocol
     this.readyState = 1
     this.events.dispatchEvent(new Event('open'))
   }
@@ -198,4 +213,71 @@ test('invalid origins and targets never create a socket', async () => {
   const h = fixture()
   await expect(connectRelayStream('invalid', h.options)).rejects.toThrow()
   expect(h.urls).toHaveLength(0)
+})
+
+const grant = encodeAccessGrant(
+  encodeAccessGrantPayload({ v: 1, aud: 'https://relay.example', exp: 2_000_000_000 }),
+  new Uint8Array(64),
+)
+
+function grantFixture(createSocket: (h: ReturnType<typeof fixture>) => RelayConnectOptions['createSocket']) {
+  const h = fixture({ accessGrant: grant })
+  return { ...h, options: { ...h.options, createSocket: createSocket(h) } }
+}
+
+test('accessGrant passes protocols to the factory and requires the relay subprotocol to be selected', async () => {
+  const offered: (readonly string[] | undefined)[] = []
+  const h = grantFixture((h) => (url, protocols) => {
+    offered.push(protocols)
+    h.urls.push(url)
+    return h.socket
+  })
+  const connecting = connectRelayStream('01'.repeat(32), h.options)
+  h.socket.open(relaySubprotocol)
+  h.socket.receive(JSON.stringify(pending))
+  h.socket.receive(JSON.stringify(ready))
+  await connecting
+  expect(offered).toEqual([accessGrantProtocols(grant)])
+  expect(JSON.parse(h.socket.sent[0] as string).type).toBe('connect')
+})
+
+test('a legacy factory that drops protocols fails clearly instead of connecting without a grant', async () => {
+  // Same shape as factories written before accessGrant existed: (url) => new WebSocket(url).
+  const h = grantFixture((h) => (url) => {
+    h.urls.push(url)
+    return h.socket
+  })
+  const connecting = connectRelayStream('01'.repeat(32), h.options)
+  h.socket.open('')
+  const error = await connecting.catch((caught: unknown) => caught)
+  expect(error).toBeInstanceOf(RelayAccessGrantError)
+  expect((error as RelayAccessGrantError).reason).toBe('protocols_not_forwarded')
+  expect((error as Error).message).toContain('createSocket')
+  expect((error as Error).message).not.toContain(grant)
+  expect(h.socket.sent).toHaveLength(0)
+  expect(h.socket.closeCount).toBe(1)
+})
+
+test('an upgrade refused before open names the grant and factory as likely causes', async () => {
+  const h = fixture({ accessGrant: grant })
+  const connecting = attachRelayStream(offer, h.options)
+  h.socket.close()
+  const error = await connecting.catch((caught: unknown) => caught)
+  expect(error).toBeInstanceOf(RelayAccessGrantError)
+  expect((error as RelayAccessGrantError).reason).toBe('upgrade_refused')
+  expect((error as Error).message).not.toContain(grant)
+  // Without a grant, an early close keeps the generic error.
+  const plain = fixture()
+  const plainConnecting = connectRelayStream('01'.repeat(32), plain.options)
+  plain.socket.close()
+  await expect(plainConnecting).rejects.toThrow('Relay connection ended before ready')
+})
+
+test('adapters that do not expose the selected protocol are not second-guessed', async () => {
+  const h = fixture({ accessGrant: grant })
+  const connecting = connectRelayStream('01'.repeat(32), h.options)
+  h.socket.open()
+  h.socket.receive(JSON.stringify(pending))
+  h.socket.receive(JSON.stringify(ready))
+  await connecting
 })

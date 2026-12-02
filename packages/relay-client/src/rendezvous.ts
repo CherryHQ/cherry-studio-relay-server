@@ -1,4 +1,5 @@
 import {
+  accessGrantProtocols,
   assertReadyMatches,
   canonicalRelayOrigin,
   type ClientControl,
@@ -7,6 +8,7 @@ import {
   type RelayOffer,
   type RelayPending,
   RelayProtocolError,
+  relaySubprotocol,
   rendezvousPath,
 } from '@cherrystudio/relay-protocol'
 import type { Logger } from '@libp2p/interface'
@@ -24,6 +26,27 @@ export interface RelayConnectOptions {
   readonly timeoutMs?: number
   /** Development only; never permits cleartext connections outside loopback. */
   readonly allowLoopbackHttp?: boolean
+  /** Required by relays that enforce access grants (the official endpoint); omit for self-hosted
+   * relays. Send it only to the origin it was issued for. */
+  readonly accessGrant?: string
+}
+
+export type RelayAccessGrantFailure = 'upgrade_refused' | 'protocols_not_forwarded'
+
+/** Rendezvous with `accessGrant` failed in a way that points at the grant or the socket factory.
+ * The message never contains the grant. */
+export class RelayAccessGrantError extends Error {
+  override readonly name = 'RelayAccessGrantError'
+  constructor(readonly reason: RelayAccessGrantFailure) {
+    super(
+      reason === 'protocols_not_forwarded'
+        ? `Relay socket opened without selecting ${relaySubprotocol}: createSocket(url, protocols) must pass ` +
+            'protocols to the WebSocket constructor when accessGrant is set'
+        : 'Relay refused or failed the WebSocket upgrade. A grant-protected relay answers 401 when the ' +
+            'access grant is missing, expired, signed for another origin, or not sent because createSocket ' +
+            'ignored its protocols argument; network failures look the same to the client',
+    )
+  }
 }
 
 export function connectRelayStream(targetId: string, options: RelayConnectOptions): Promise<RelayStream> {
@@ -63,7 +86,11 @@ async function rendezvous(
   }
   const origin = canonicalRelayOrigin(options.origin, options.allowLoopbackHttp)
   const encoded = JSON.stringify(parseClientControl(JSON.stringify(request)))
-  const socket = createSocket(`${origin.replace(/^http/, 'ws')}${rendezvousPath}`)
+  const url = `${origin.replace(/^http/, 'ws')}${rendezvousPath}`
+  const socket =
+    options.accessGrant === undefined
+      ? createSocket(url)
+      : createSocket(url, accessGrantProtocols(options.accessGrant))
   return new Promise((resolve, reject) => {
     let settled = false
     let opened = false
@@ -91,7 +118,14 @@ async function rendezvous(
       reject(error instanceof Error ? error : new Error('Relay connection cancelled'))
     }
     const abort = () => fail(signal.reason)
-    const closed = () => fail(new Error('Relay connection ended before ready'))
+    // Browsers hide the HTTP status of a refused upgrade, so a grant failure only shows up as a
+    // close before open. Name the likely causes instead of a generic error.
+    const closed = () =>
+      fail(
+        !opened && options.accessGrant !== undefined
+          ? new RelayAccessGrantError('upgrade_refused')
+          : new Error('Relay connection ended before ready'),
+      )
     const send = (json: string) => {
       if (socket.readyState !== 1 || socket.send(json) === 0) {
         throw new Error('Relay socket rejected control message')
@@ -100,6 +134,16 @@ async function rendezvous(
     const open = () => {
       if (settled || opened) return
       opened = true
+      // A relay that saw the protocols always selects relaySubprotocol. A string protocol other than
+      // that means the factory dropped them; adapters without the field are not second-guessed.
+      if (
+        options.accessGrant !== undefined &&
+        typeof socket.protocol === 'string' &&
+        socket.protocol !== relaySubprotocol
+      ) {
+        fail(new RelayAccessGrantError('protocols_not_forwarded'))
+        return
+      }
       try {
         send(encoded)
       } catch (error) {

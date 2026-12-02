@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { attachRelayStream, connectRelayStream } from '@cherrystudio/relay-client'
-import { decodeFrame, encodeFrame, type RelayOffer } from '@cherrystudio/relay-protocol'
+import {
+  accessGrantProtocols,
+  decodeFrame,
+  encodeFrame,
+  type RelayOffer,
+  relaySubprotocol,
+} from '@cherrystudio/relay-protocol'
 import {
   acceptSecureChannel,
   connectSecureChannel,
@@ -15,27 +21,14 @@ import {
 import { defaultLogger } from '@libp2p/logger'
 
 import { RawPeer } from '../tests/bun/fixture.js'
+import { grantIssuer } from '../tests/harness/grants.js'
 import { smokeRelay } from './smoke-relay.js'
 
-const temporary = await mkdtemp(join(tmpdir(), 'relay-cloudflare-'))
-let hostProcess: ReturnType<typeof Bun.spawn> | undefined
-const peers: RawPeer[] = []
-const controllers: AbortController[] = []
-try {
-  const build = await Bun.build({
-    entrypoints: [resolve('tests/cloudflare/native.worker.ts')],
-    outdir: temporary,
-    target: 'browser',
-    format: 'esm',
-    external: ['cloudflare:workers'],
-  })
-  if (!build.success) throw new AggregateError(build.logs, 'Worker test build failed')
-  const child = Bun.spawn(['node', 'scripts/cloudflare-host.mjs', join(temporary, 'native.worker.js')], {
-    stdin: 'pipe',
-    stdout: 'pipe',
-    stderr: 'inherit',
-  })
-  hostProcess = child
+function startHost(script: string, bindings?: Record<string, string>) {
+  const child = Bun.spawn(
+    ['node', 'scripts/cloudflare-host.mjs', script, ...(bindings ? [JSON.stringify(bindings)] : [])],
+    { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
+  )
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
   let pending = ''
   const read = async (): Promise<Record<string, unknown>> => {
@@ -68,6 +61,25 @@ try {
     await child.stdin.flush()
     return receive()
   }
+  return { process: child, receive, command }
+}
+
+const temporary = await mkdtemp(join(tmpdir(), 'relay-cloudflare-'))
+const hostProcesses: ReturnType<typeof startHost>['process'][] = []
+const peers: RawPeer[] = []
+const controllers: AbortController[] = []
+try {
+  const build = await Bun.build({
+    entrypoints: [resolve('tests/cloudflare/native.worker.ts')],
+    outdir: temporary,
+    target: 'browser',
+    format: 'esm',
+    external: ['cloudflare:workers'],
+  })
+  if (!build.success) throw new AggregateError(build.logs, 'Worker test build failed')
+  const child = startHost(join(temporary, 'native.worker.js'))
+  hostProcesses.push(child.process)
+  const { receive, command } = child
   const url = new URL('/v1/relay', String((await receive()).url))
   const origin = url.origin
   url.protocol = 'ws:'
@@ -212,12 +224,78 @@ try {
   assert.equal(stats.bufferBytes, 0)
   assert.equal(stats.sessions, 0)
   console.log('Cloudflare workerd checks passed; all connections and output reservations reclaimed')
+
+  // Official deployment: the Worker verifies grants with workerd's own Ed25519 before any DO work.
+  const issuer = await grantIssuer('https://relay.example')
+  const official = startHost(join(temporary, 'native.worker.js'), {
+    RELAY_GRANT_AUDIENCE: 'https://relay.example',
+    RELAY_GRANT_PUBLIC_KEYS: issuer.publicKey,
+  })
+  hostProcesses.push(official.process)
+  const grantUrl = new URL('/v1/relay', String((await official.receive()).url))
+  grantUrl.protocol = 'ws:'
+  const rejected = new RawPeer(grantUrl.href)
+  peers.push(rejected)
+  await assert.rejects(rejected.opened)
+  const forged = new RawPeer(
+    grantUrl.href,
+    undefined,
+    accessGrantProtocols(await (await grantIssuer('https://relay.example')).issue()),
+  )
+  peers.push(forged)
+  await assert.rejects(forged.opened)
+  const grant = await issuer.issue()
+  const granted = async (message: Parameters<RawPeer['send']>[0]) => {
+    const peer = new RawPeer(grantUrl.href, undefined, accessGrantProtocols(grant))
+    peers.push(peer)
+    await peer.opened
+    assert.equal(peer.socket.protocol, relaySubprotocol)
+    peer.send(message)
+    return peer
+  }
+  const grantHost = await granted({ v: 1, type: 'listen', hostKey: randomBytes(32).toString('hex') })
+  const grantTarget = (await grantHost.control('listening')).targetId
+  const grantApp = await granted({ v: 1, type: 'connect', targetId: grantTarget })
+  await grantApp.control('pending')
+  const grantOffer = await grantHost.control('offer')
+  const grantDesktop = await granted({
+    v: 1,
+    type: 'attach',
+    sessionId: grantOffer.sessionId,
+    ownerEpoch: grantOffer.ownerEpoch,
+    ticket: grantOffer.ticket,
+  })
+  await grantDesktop.control('pending')
+  const grantStats = await official.command('inspect')
+  assert.equal(grantStats.connections, 3, 'Rejected grants must not reach the Durable Object')
+  console.log(
+    'Cloudflare access grants: missing and forged grants refused at the Worker; signed grants rendezvous',
+  )
+
+  // Workers have no startup phase: half a grant policy must refuse every upgrade, never open admission.
+  const misconfigured = startHost(join(temporary, 'native.worker.js'), {
+    RELAY_GRANT_AUDIENCE: 'https://relay.example',
+  })
+  hostProcesses.push(misconfigured.process)
+  const misconfiguredUrl = new URL('/v1/relay', String((await misconfigured.receive()).url))
+  const refused = await fetch(misconfiguredUrl, {
+    headers: {
+      connection: 'Upgrade',
+      upgrade: 'websocket',
+      'sec-websocket-version': '13',
+      'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+      'sec-websocket-protocol': accessGrantProtocols(grant).join(', '),
+    },
+  })
+  assert.equal(refused.status, 503)
+  assert.equal((await misconfigured.command('inspect')).connections, 0)
+  console.log('Cloudflare access grants: an incomplete policy fails closed with 503')
 } finally {
   for (const controller of controllers) controller.abort()
   for (const peer of peers) peer.socket.terminate()
-  if (hostProcess) {
-    if (hostProcess.stdin && typeof hostProcess.stdin !== 'number') hostProcess.stdin.end()
-    const timeout = setTimeout(() => hostProcess?.kill(), 5000)
+  for (const hostProcess of hostProcesses) {
+    hostProcess.stdin.end()
+    const timeout = setTimeout(() => hostProcess.kill(), 5000)
     await hostProcess.exited
     clearTimeout(timeout)
   }

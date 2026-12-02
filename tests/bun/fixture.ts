@@ -29,8 +29,12 @@ export class RawPeer {
   private capture = true
   autoReceipts = true
 
-  constructor(url: string, ca?: string) {
-    this.socket = new WebSocket(url, { perMessageDeflate: false, ...(ca ? { tls: { ca } } : {}) })
+  constructor(url: string, ca?: string, protocols?: string[]) {
+    this.socket = new WebSocket(url, {
+      perMessageDeflate: false,
+      ...(ca ? { tls: { ca } } : {}),
+      ...(protocols ? { protocols } : {}),
+    })
     this.socket.binaryType = 'arraybuffer'
     this.opened = new Promise((resolve, reject) => {
       this.socket.addEventListener('open', () => resolve(), { once: true })
@@ -117,12 +121,12 @@ export class RawPeer {
   }
 }
 
-export function runtimeFixture(options: BunRelayOptions & { ca?: string } = {}) {
+export function runtimeFixture(options: BunRelayOptions & { ca?: string; protocols?: () => string[] } = {}) {
   const runtime = new BunRelayRuntime({ ...options, hostname: '127.0.0.1', port: 0 })
   const peers = new Set<RawPeer>()
   const url = `${options.tls ? 'wss' : 'ws'}://127.0.0.1:${runtime.server.port}/v1/relay`
   const open = async (message?: ClientControl) => {
-    const peer = new RawPeer(url, options.ca)
+    const peer = new RawPeer(url, options.ca, options.protocols?.())
     peers.add(peer)
     await peer.opened
     if (message) peer.send(message)
