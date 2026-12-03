@@ -1,7 +1,8 @@
 # @cherrystudio/relay-client
 
 将已完成会合接入的二进制 WebSocket 适配为现有 remote-transport 使用的 MessageStream。
-当前版本为 private，尚未发布。公共包不依赖 Bun、账号服务、数据库或平台 SDK。
+通过 Changesets 管理版本并发布到 npm，见[包发布说明](../../docs/package-releases.md)。
+公共包不依赖 Bun、账号服务、数据库或平台 SDK。
 
 连接 owner 可以直接调用公共会合接口：
 

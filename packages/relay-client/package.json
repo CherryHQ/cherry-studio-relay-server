@@ -1,13 +1,21 @@
 {
   "name": "@cherrystudio/relay-client",
   "version": "0.0.0",
-  "private": true,
   "description": "Bounded MessageStream adapter for an admitted Cherry Relay data connection.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio-relay-server.git",
+    "directory": "packages/relay-client"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": {
@@ -16,7 +24,7 @@
     }
   },
   "dependencies": {
-    "@cherrystudio/relay-protocol": "workspace:*",
+    "@cherrystudio/relay-protocol": "0.0.0",
     "@libp2p/interface": "3.3.0",
     "@libp2p/utils": "7.4.1"
   }

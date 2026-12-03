@@ -1,0 +1,74 @@
+name: Release Packages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.repository == 'CherryHQ/cherry-studio-relay-server' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - name: Verify packages before release
+        run: bun run verify
+      - name: Check release commit is still current
+        id: release-head
+        shell: bash
+        run: |
+          release_head=$(git ls-remote --exit-code origin refs/heads/main)
+          if [[ "${release_head%%[[:space:]]*}" == "$(git rev-parse HEAD)" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping obsolete release commit; the latest main run will handle the release."
+          fi
+      - name: Create Release Pull Request or Publish to npm
+        id: changesets
+        if: steps.release-head.outputs.current == 'true'
+        uses: changesets/action@v2
+        with:
+          create-github-releases: false
+          push-git-tags: false
+          publish-script: bun run changeset:publish
+          version-script: bun run changeset:version
+          commit-message: 'chore: version packages'
+          pr-title: 'chore: version packages'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish Summary
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published-packages }}
+        run: |
+          printf '%s\n' '## Published Packages' '' "$PUBLISHED_PACKAGES" >> "$GITHUB_STEP_SUMMARY"

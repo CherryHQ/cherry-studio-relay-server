@@ -2,7 +2,7 @@
 
 Cherry Relay v1 的可移植编码：DATA/ACK/CLOSE 二进制帧、会合/ready 消息及参数边界，
 另保留可选的证明 transcript 工具。没有 Bun/Node API、网络调用、数据库或业务 RPC。
-当前版本为 private，尚未发布。
+通过 Changesets 管理版本并发布到 npm，见[包发布说明](../../docs/package-releases.md)。
 
 encodeFrame 分配独立帧；decodeFrame 的 DATA payload 借用输入缓冲，保留时须复制。
 头为 24 字节，网络字节序：版本 uint8、类型 uint8、保留位 uint16、seq uint64、

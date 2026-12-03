@@ -16,7 +16,8 @@ Relay 公共接口直接在本仓库实现。产品改动放在本任务的独�
 `.context/client-integration-20261104`，各产品 checkout 的日志在其 `.context/relay-packages`。
 这份记录描述实现验收结果；仓库推送和产品 draft PR 不代表完成 npm 包发布或服务部署。
 
-Relay 包目前为 private `0.0.0`。本地使用 `file:.context/relay-packages/*.tgz` 和 pnpm override，
+这批联调时 Relay 包为 private `0.0.0`；现已接入[包发布流水线](package-releases.md)。
+本地联调使用 `file:.context/relay-packages/*.tgz` 和 pnpm override，
 App 同时使用桌面构建的新版 remote-protocol tarball。它们用于本地联调；正式合入前必须发布协议和
 Relay 依赖、替换为真实版本并重建 lockfile。不能把包含本地 tarball 路径的修改当作已完成公共发布。
 预览依赖的构建步骤见[客户端草稿联调](client-preview.md)。

@@ -6,7 +6,7 @@ COPY packages/relay-protocol/src packages/relay-protocol/src
 RUN bun scripts/build-runtime.ts
 
 FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4
-LABEL org.opencontainers.image.source="https://github.com/CherryHQ/relay-server"
+LABEL org.opencontainers.image.source="https://github.com/CherryHQ/cherry-studio-relay-server"
 WORKDIR /app
 ENV RELAY_HOST=0.0.0.0 RELAY_PORT=8787
 COPY --from=build --chown=bun:bun /build/dist/runtime/main.js /app/main.js
