@@ -16,25 +16,37 @@ async function run(cmd: string[], cwd = consumer): Promise<string> {
 try {
   const dependencies: Record<string, string> = {}
   for (const name of ['relay-protocol', 'relay-client']) {
-    const tarball = join(consumer, `${name}.tgz`)
-    await run(
-      [process.execPath, 'pm', 'pack', '--filename', tarball, '--ignore-scripts', '--quiet'],
-      resolve('packages', name),
+    // Changesets uses npm to publish Bun workspaces; check the same package format.
+    const [packed] = JSON.parse(
+      await run(
+        ['npm', 'pack', '--pack-destination', consumer, '--ignore-scripts', '--json'],
+        resolve('packages', name),
+      ),
     )
+    const tarball = join(consumer, packed.filename)
     const files = (await run(['tar', '-tzf', tarball])).trim().split('\n')
     if (!files.includes('package/dist/index.js') || !files.includes('package/dist/index.d.ts')) {
       throw new Error(`${name} is missing its entrypoints`)
     }
     for (const file of files) {
       if (
-        !/^package\/(package\.json|README\.md|dist\/[\w.-]+\.(js|d\.ts)|vectors\/[\w.-]+\.json)$/.test(file)
+        !/^package\/(package\.json|README\.md|CHANGELOG\.md|dist\/[\w.-]+\.(js|d\.ts)|vectors\/[\w.-]+\.json)$/.test(
+          file,
+        )
       ) {
         throw new Error(`Unexpected packed file: ${file}`)
       }
     }
     const manifest = JSON.parse(await run(['tar', '-xOf', tarball, 'package/package.json']))
+    if (manifest.private || manifest.publishConfig?.access !== 'public')
+      throw new Error(`${name} is not configured for public publishing`)
     if (JSON.stringify(manifest).includes('workspace:'))
       throw new Error('Unresolved workspace dependency in tarball')
+    if (name === 'relay-client') {
+      const protocol = await Bun.file('packages/relay-protocol/package.json').json()
+      if (manifest.dependencies['@cherrystudio/relay-protocol'] !== protocol.version)
+        throw new Error('Packed client must depend on the current protocol version')
+    }
     dependencies[`@cherrystudio/${name}`] = `file:${tarball}`
   }
   await Bun.write(

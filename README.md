@@ -3,7 +3,7 @@
 为 **Cherry Studio 桌面端与 Cherry Studio App** 提供 WSS 中转。两端主动连接同一 Relay，
 复用现有 MessageStream、Noise、设备配对与业务协议。
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CherryHQ/relay-server)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CherryHQ/cherry-studio-relay-server)
 
 点击按钮，将 Relay 部署到自己的 Cloudflare Workers + Durable Objects，无需自建服务器。
 部署后使用 `https://<Worker 名称>.<账户子域>.workers.dev` 连接，详见[Cloudflare 部署说明](deploy/cloudflare/README.md#一键部署)。
@@ -24,7 +24,7 @@ EdgeOne 已提供[原生能力探测工程](deploy/edgeone/README.md)，按[无�
 详见[客户端接入记录](docs/client-integration-status.md)和[R2 实现记录](docs/r2-implementation-status.md)。
 桌面与 App 草稿使用未发布的本地包，准备步骤见[客户端草稿联调](docs/client-preview.md)。
 
-开发工具链使用 Bun 1.4.4：
+开发工具链使用 Bun 1.4.4 和 Node.js 24（Changesets / npm 打包检查）：
 
 ```sh
 bun install --frozen-lockfile
@@ -43,6 +43,10 @@ bun run verify
 包检查先为隔离消费者解析依赖，再清空安装目录验证离线重装；首次运行需要访问包注册表。
 测试需要系统 `openssl` 和 `tar`；格式化使用 `bun run format`。
 `bun run perf:baseline` 输出本机回环基线，不代表生产容量或云端费用。
+
+公共包按 Cherry Studio 的 Changesets 流程发布：运行 `bun run changeset` 记录包变更，
+合入 `main` 后由 `Release Packages` 流水线维护版本 PR，合并版本 PR 后自动发布到 npm。
+首次发布配置和版本操作见[包发布说明](docs/package-releases.md)。
 
 容器本机启动（仅绑定 loopback）：
 

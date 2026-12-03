@@ -6,7 +6,7 @@
 
 ## 一键部署
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CherryHQ/relay-server)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CherryHQ/cherry-studio-relay-server)
 
 登录 Cloudflare 并关联 GitHub，按页面提示创建自己的仓库和 Worker，然后部署。
 Cloudflare 会根据仓库根目录的 [`wrangler.jsonc`](../../wrangler.jsonc) 创建并绑定 Durable Object；

@@ -45,11 +45,12 @@ relay-server/
 │   ├── cloudflare/               # 状态清空、票据/流控/预算恢复及测试专用 Worker
 │   ├── harness/                  # loopback WSS + 真实 Noise；仅供测试
 │   └── performance/              # 本机诊断基线
-├── .github/workflows/            # 代码/包验证和容器验证
+├── .changeset/                   # 公共包版本与 changelog 变更记录
+├── .github/workflows/            # 代码/包验证、npm 发布和容器验证/发布
 └── docs/
 ```
 
-根工程和两个包目前均标记 private，防止误发 npm；这不改变开源自建的交付目标。
+根工程保持 private；两个公共包通过 Changesets 发布到 npm，见[包发布说明](package-releases.md)。
 公开包只导出 JS 与声明，测试转发器不进入产物。实现状态见[R2 记录](r2-implementation-status.md)。
 
 ## 2. R2 runtime 文件

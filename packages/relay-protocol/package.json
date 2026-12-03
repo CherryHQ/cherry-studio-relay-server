@@ -1,14 +1,22 @@
 {
   "name": "@cherrystudio/relay-protocol",
   "version": "0.0.0",
-  "private": true,
   "description": "Portable Cherry Relay framing and proof contracts.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio-relay-server.git",
+    "directory": "packages/relay-protocol"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "files": [
     "dist",
     "vectors",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": {
