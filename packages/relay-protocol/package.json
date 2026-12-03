@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/relay-protocol",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Portable Cherry Relay framing and proof contracts.",
   "repository": {
     "type": "git",

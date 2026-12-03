@@ -21,16 +21,16 @@
     },
     "packages/relay-client": {
       "name": "@cherrystudio/relay-client",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
-        "@cherrystudio/relay-protocol": "0.0.0",
+        "@cherrystudio/relay-protocol": "0.1.0",
         "@libp2p/interface": "3.3.0",
         "@libp2p/utils": "7.4.1",
       },
     },
     "packages/relay-protocol": {
       "name": "@cherrystudio/relay-protocol",
-      "version": "0.0.0",
+      "version": "0.1.0",
     },
   },
   "packages": {

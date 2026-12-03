@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/relay-client",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Bounded MessageStream adapter for an admitted Cherry Relay data connection.",
   "repository": {
     "type": "git",
@@ -24,7 +24,7 @@
     }
   },
   "dependencies": {
-    "@cherrystudio/relay-protocol": "0.0.0",
+    "@cherrystudio/relay-protocol": "0.1.0",
     "@libp2p/interface": "3.3.0",
     "@libp2p/utils": "7.4.1"
   }
