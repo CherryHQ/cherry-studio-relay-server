@@ -81,7 +81,7 @@ provider 接受不等于用户已收到或 App 一定被唤醒；不自动执行
 
 ## 5. 自建与后续实验
 
-基础交付见[自建方案](open-source-deployment.md)：单实例 Bun、TLS、资源配置、健康检查与排空，不要求数据库或登记 CLI。
+基础交付见[自建方案](open-source-deployment.zh-CN.md)：单实例 Bun、TLS、资源配置、健康检查与排空，不要求数据库或登记 CLI。
 升级和故障通过有界重连恢复访问，端点负责保留配对和业务恢复信息。
 
 [P2P 数据直连](p2p-implementation-plan.md)先验证现成 DataChannel 库，测实际绕过中转的流量、

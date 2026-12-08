@@ -96,7 +96,7 @@ R2 验证正常会合、错会话/错角色、凭据过期或重放、重复接�
 
 R3 在真实 Electron/iOS/Android 和至少两个网络完成配对、配置导入、已配对重连及桌面撤销配对。
 服务重启后恢复会合，手机换网或前后台切换后只有一个有效连接 owner。
-自建交付阻断 Cherry 官方服务后仍可完成上述闭环，见[自建方案](open-source-deployment.md)。
+自建交付阻断 Cherry 官方服务后仍可完成上述闭环，见[自建方案](open-source-deployment.zh-CN.md)。
 
 现有 proof transcript 和签名 helper 是可选工具，不要求为它们建设 challenge/登记服务。
 未来确定需要额外接入策略时再选择使用；当前基础会合 API 见[控制协议](runtime.md#2-最小会合)。

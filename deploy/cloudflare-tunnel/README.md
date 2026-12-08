@@ -39,7 +39,7 @@ export TUNNEL_TOKEN_FILE=/etc/cherry-relay/tunnel-token
 
 没有任何宿主机端口映射。容器需要出站网络；防火墙需允许 cloudflared 的 TCP/UDP 7844。
 Cloudflare 在边缘终止公网 TLS，connector 到同一 Docker 网络中的 Relay 使用 HTTP/WS。
-在桌面「自建 Relay」中填写 `https://relay.example.com`，然后[扫码配对](../../docs/open-source-deployment.md#3-连接桌面和手机)。业务数据在桌面和 App 之间使用 Noise 加密。
+在桌面「自建 Relay」中填写 `https://relay.example.com`，然后[扫码配对](../../docs/open-source-deployment.zh-CN.md#3-连接桌面和手机)。业务数据在桌面和 App 之间使用 Noise 加密。
 
 ## 验收、运行与故障
 

@@ -14,4 +14,4 @@ Cherry Relay 让手机上的 Cherry Studio 跨网络连接桌面端。连接采�
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CherryHQ/cherry-studio-relay-server)
 
-可部署到 [Cloudflare Workers](deploy/cloudflare/README.md)，或使用 [Docker + Caddy](deploy/docker/README.md)、[Docker + Cloudflare Tunnel](deploy/cloudflare-tunnel/README.md)。部署后，在桌面端填写 HTTPS 地址，例如 `https://relay.example.com`。[部署步骤与常见问题](docs/open-source-deployment.md)
+可部署到 [Cloudflare Workers](deploy/cloudflare/README.md)，或使用 [Docker + Caddy](deploy/docker/README.md)、[Docker + Cloudflare Tunnel](deploy/cloudflare-tunnel/README.md)。部署后，在桌面端填写 HTTPS 地址，例如 `https://relay.example.com`。[部署步骤与常见问题](docs/open-source-deployment.zh-CN.md)

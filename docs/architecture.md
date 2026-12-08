@@ -63,7 +63,7 @@ runtime 还需要独立限制连接数、会合请求速率、待接入数量、
 
 ## 5. 部署与端侧直连
 
-默认自建模式可使用 [Bun 容器或 Workers + Durable Objects](open-source-deployment.md)。官方入口在握手时检查[访问许可](runtime.md#3-官方入口的访问许可)，桌面仍负责批准设备和授予业务权限。
+默认自建模式可使用 [Bun 容器或 Workers + Durable Objects](open-source-deployment.zh-CN.md)。官方入口在握手时检查[访问许可](runtime.md#3-官方入口的访问许可)，桌面仍负责批准设备和授予业务权限。
 
 已配对的 App 可通过加密的 Relay 通道与桌面协商 P2P。两端支持并成功建立新通道后，业务数据走直连。Relay 只转发协商期间的密文。WebSocket 中转本身无需部署 STUN。端侧设计见 [P2P 实现方案](p2p-implementation-plan.md)。
 

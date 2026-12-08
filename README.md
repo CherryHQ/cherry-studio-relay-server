@@ -14,4 +14,4 @@ Cherry Relay connects the Cherry Studio mobile app to your desktop across networ
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CherryHQ/cherry-studio-relay-server)
 
-Use [Cloudflare Workers](deploy/cloudflare/README.md), [Docker with Caddy](deploy/docker/README.md), or [Docker with Cloudflare Tunnel](deploy/cloudflare-tunnel/README.md). Enter the resulting HTTPS address in the desktop app, for example `https://relay.example.com`. [Setup and troubleshooting (中文)](docs/open-source-deployment.md)
+Use [Cloudflare Workers](docs/open-source-deployment.md#cloudflare-workers), [Docker with Caddy](docs/open-source-deployment.md#docker-with-caddy), or [Docker with Cloudflare Tunnel](docs/open-source-deployment.md#docker-with-cloudflare-tunnel). Enter the resulting HTTPS address in the desktop app, for example `https://relay.example.com`. [Setup and troubleshooting](docs/open-source-deployment.md)

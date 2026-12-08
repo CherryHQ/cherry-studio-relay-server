@@ -43,7 +43,7 @@ docker compose -p cherry-relay \
 ```
 
 Caddy 自动获取和续期证书，证书数据保存在 `caddy_data` 卷中。
-在桌面「自建 Relay」中填写 `https://relay.example.com`，然后[扫码配对](../../docs/open-source-deployment.md#3-连接桌面和手机)。不需要对外开放 8787。
+在桌面「自建 Relay」中填写 `https://relay.example.com`，然后[扫码配对](../../docs/open-source-deployment.zh-CN.md#3-连接桌面和手机)。不需要对外开放 8787。
 默认不记录访问日志，避免记录客户端元数据；runtime 仅输出启动和关闭汇总。
 
 ## 配置、检查与升级
