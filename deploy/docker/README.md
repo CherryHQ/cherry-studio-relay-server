@@ -2,7 +2,7 @@
 
 需要 Docker Engine 和 Compose v2.24 或更高版本。以下命令均在仓库根目录执行。
 一个域名只连接一个 Relay runtime；无需账号服务、数据库或持久卷。
-镜像使用 Bun 1.4.4，从源码打包 protocol 和 runtime，不依赖 npm 上的未发布包。
+镜像使用 Bun 1.4.4，从源码打包 protocol 和 runtime，构建时使用仓库中的共享包。
 
 ## 本机验证 / 已有反向代理
 
@@ -43,7 +43,7 @@ docker compose -p cherry-relay \
 ```
 
 Caddy 自动获取和续期证书，证书数据保存在 `caddy_data` 卷中。
-客户端使用 `wss://relay.example.com/v1/relay`。不需要对外开放 8787。
+在桌面「自建 Relay」中填写 `https://relay.example.com`，然后[扫码配对](../../docs/open-source-deployment.md#3-连接桌面和手机)。不需要对外开放 8787。
 默认不记录访问日志，避免记录客户端元数据；runtime 仅输出启动和关闭汇总。
 
 ## 配置、检查与升级
@@ -82,6 +82,6 @@ docker buildx build --platform linux/amd64,linux/arm64 \
   -f deploy/docker/Dockerfile -t YOUR_REGISTRY/cherry-relay:YOUR_COMMIT --push .
 ```
 
-仓库尚未发布官方容器镜像；`cherry-relay:local` 是本地构建标签。
+本指南从源码构建镜像，`cherry-relay:local` 是本地构建标签。
 更换服务器或使用云负载均衡时，仍必须保证 listener/connect/attach 到达同一实例。
 验证范围见[部署记录](../../docs/deployment-status.md)。

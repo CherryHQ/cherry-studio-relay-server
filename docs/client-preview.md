@@ -1,6 +1,8 @@
-# 客户端草稿联调
+# 客户端草稿联调（历史记录）
 
-桌面和 App 的 Relay 接入目前是 draft，尚未发布 Relay 包和含 QR v4 的 remote-protocol。
+> 本文保留 2026 年 11 月草稿分支的 tarball 构建方法。正式版已使用发布的依赖，连接设备请看[配对步骤](../README.zh-CN.md#用手机连接电脑)。
+
+当时的桌面和 App 草稿使用本地构建的 Relay 包及含 QR v4 的 remote-protocol。
 产品的 `file:.context/relay-packages/*.tgz` 指向本地预览包；这些文件被 Git 忽略。
 因此，普通 clone 后直接安装或运行 CI 不能替代下面的准备步骤。正式合入前必须改为已发布版本，
 删除临时 override 并重新生成 lockfile；本说明不授权发布包。

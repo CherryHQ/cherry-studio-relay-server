@@ -11,7 +11,7 @@
 登录 Cloudflare 并关联 GitHub，按页面提示创建自己的仓库和 Worker，然后部署。
 Cloudflare 会根据仓库根目录的 [`wrangler.jsonc`](../../wrangler.jsonc) 创建并绑定 Durable Object；
 构建命令使用 `bun run build`，部署命令使用 `bun run deploy`，根目录保持 `/`。
-部署完成后，将 `https://<Worker 名称>.<账户子域>.workers.dev` 填入客户端 Relay 地址。
+部署完成后，将 `https://<Worker 名称>.<账户子域>.workers.dev` 填入桌面的「自建 Relay → Relay 服务地址」，然后[连接并扫码配对](../../docs/open-source-deployment.md#3-连接桌面和手机)。
 
 按钮导入整个仓库，以包含 Worker 依赖的共享包；不要只导入 `deploy/cloudflare/` 子目录。
 自动部署流程见 [Cloudflare 官方说明](https://developers.cloudflare.com/workers/platform/deploy-buttons/)。

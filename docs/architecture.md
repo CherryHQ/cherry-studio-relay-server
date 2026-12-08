@@ -2,7 +2,7 @@
 
 日期：2026-11-04。首版范围为最小 WSS runtime；已实现的包、Bun 服务与验证见[R2 记录](r2-implementation-status.md)。
 
-[交互式完整架构图](architecture-diagram.html)：整体链路、包与职责、连接与恢复、部署与状态；区分现有实现、计划中的 P2P 和可选服务。
+[设计阶段的交互式架构图](architecture-diagram.html)展示了端侧与 Relay 的职责，以及会合、连接和恢复的过程。
 
 ## 1. 目标与职责
 
@@ -15,7 +15,7 @@
 | App           | 保存配对、选择连接路径、取消与重连、恢复业务状态 |
 | Relay runtime | 让双方会合、转发字节、限制资源、清理失效连接     |
 
-runtime 的基础运行独立于用户凭证服务。登录、租户、设备归属后台和套餐均不属于首版。
+默认自建 runtime 独立运行。官方入口在 WebSocket 升级时验证 Cherry Cloud 签发的短期访问许可。
 Relay 的连接能力不赋予桌面业务权限；同一账号也不自动获得桌面访问权。
 
 ## 2. 最小连接流程
@@ -31,7 +31,7 @@ Relay 的连接能力不赋予桌面业务权限；同一账号也不自动获�
 
 配对关系及再次会合所需的信息保存在端点；已配对设备重连不应要求每次扫码。
 当前 runtime 以桌面保存的随机入口密钥恢复在线映射，每次会合重新生成临时票据，见[控制协议](runtime.md#2-最小会合)。
-桌面/App 的候选地址和持久化仍需产品接入，不预设长期设备注册 API。
+App 在配对成功后保存桌面身份和连接信息，供后续重连使用。
 
 ## 3. 状态归属
 
@@ -61,26 +61,10 @@ runtime 还需要独立限制连接数、会合请求速率、待接入数量、
 这些是运行保护。免费服务同样需要防滥用；资源计数无需演变成用户计费账本。
 是否免费提供，根据实际出站流量、并发和运维成本决定。
 
-## 5. 部署与后续能力
+## 5. 部署与端侧直连
 
-先实现单实例 Bun runtime 和完整[开源自建](open-source-deployment.md)，不依赖 Cherry 私有 API。
-混合云仅适配运行时；同类 VM/容器使用同一镜像。
-多实例部署首先解决同一会话的两端如何到达同一实例，见[混合云方案](hybrid-cloud-adapters.md)。
+默认自建模式可使用 [Bun 容器或 Workers + Durable Objects](open-source-deployment.md)。官方入口在握手时检查[访问许可](runtime.md#3-官方入口的访问许可)，桌面仍负责批准设备和授予业务权限。
 
-账号权益如有实际需求，再接[可选策略](saas-auth-integration-plan.md)，不让产品登录或数据库进入转发循环。
-[后台推送](performance-and-operations-plan.md#4-可选后台推送)独立于数据通道，由桌面业务事件触发。
-[P2P 数据直连](p2p-implementation-plan.md)按现成 DataChannel 库做下一批增量验证，
-共享适配归 `remote-transport/p2p`、原生库在两端。首版通过已认证的加密 Relay 通道交换端侧信令，
-P2P 新流重新完成 Noise/授权后由产品确认切换；runtime 和 Relay 协议保持原样。
-STUN 地址由客户端配置，自建服务可选；当前 P2P 尚未实现，不作为基础 WSS 运行的前置。
-媒体与跨云迁移仍按明确需求单独验证。
+已配对的 App 可通过加密的 Relay 通道与桌面协商 P2P。两端支持并成功建立新通道后，业务数据走直连。Relay 只转发协商期间的密文。WebSocket 中转本身无需部署 STUN。端侧设计见 [P2P 实现方案](p2p-implementation-plan.md)。
 
-## 6. 当前证据与待验证项
-
-两个包及 Bun runtime 已通过本地真实 Noise/WSS、会合/流控故障和打包消费者验证。
-产品接入和 Docker/DO 模板已有实现；Electron/iOS/Android 原生验收、生产负载与正式云部署仍待完成。
-本地 workerd 已验证实际休眠后同一 Noise 通道继续传输，验证范围见[部署记录](deployment-status.md)。
-二维码与候选地址必须基于当前两端协议扩展，不能按历史 QR v2 假设另造冲突版本。
-
-下一步按[实施顺序](delivery-plan.md)交付会合与转发闭环。
-连接故障后的恢复时间、容量和费用由实测给出，不预先承诺多云无感接管或生产 SLO。
+单实例的会合、流控与 workerd 休眠恢复测试见[部署记录](deployment-status.md)。多实例寻址和容量测量见[混合云适配](hybrid-cloud-adapters.md)与[性能方案](performance-and-operations-plan.md)。

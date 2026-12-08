@@ -1,4 +1,6 @@
-# P2P 数据直连实现方案
+# P2P 数据直连实现方案（历史计划）
+
+> 桌面和 App 的正式版现已支持从 Relay 升级到 P2P 直连。下文保留设计阶段的选型和验收目标，发布行为见 [App v0.7.0 说明](https://github.com/CherryHQ/cherry-studio-app/releases/tag/v0.7.0)。
 
 日期：2026-11-04。状态：方案，尚未增加 P2P 运行代码或依赖。
 本次按端侧传输能力重新划分职责：P2P 放在 Desktop/App 及共享 `remote-transport/p2p`，

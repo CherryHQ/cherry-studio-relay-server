@@ -1,5 +1,7 @@
 # 部署交付与验证记录
 
+本文按验证当时的环境记录测试结果。正式版的使用步骤见[配对指南](../README.zh-CN.md#用手机连接电脑)。
+
 日期：2026-11-04。已完成 Docker、Cloudflare Tunnel 和独立 Workers/DO 适配；Vercel 暂缓。
 
 ## 交付内容
@@ -14,7 +16,7 @@
 - [Workers + Durable Objects](../deploy/cloudflare/README.md)：每部署一个 DO，多个设备/会话共用；
   attachment 恢复在线状态，alarm 清理期限，随机收包回执约束发送缓冲。提供 dry-run 与独立 workerd CI。
 
-没有发布官方容器镜像，也没有新增账号服务、业务数据库、消息存储或跨实例 broker。
+该轮验证从源码构建容器镜像。没有新增账号服务、业务数据库、消息存储或跨实例 broker。
 DO 仅使用 socket 附属状态和 alarm。
 每个部署入口仍要求只有一个会话 owner（Bun 进程或固定 DO），不宣称跨 owner 透明迁移。
 
@@ -48,16 +50,3 @@ smoke 使用生成的测试字节，不是吞吐量基准，也不证明客户�
 3. 接入桌面与 App，完成跨网配对、配置导入、换网、前后台恢复及撤销测试。
 
 生产容量和费用按实际连接驻留、出口流量、CPU/内存测量，不从上述 smoke 推导。
-
-## EdgeOne 原生托管评估（2026-11-05）
-
-用户选定完整 EdgeOne 托管、不保留源站。已核对 Node Functions WebSocket 示例、Agents 会话
-亲和文档及 CLI 1.6.47 的两套运行入口；尚未证明 Agents 能同时承载 Relay 所需的三条 WebSocket。
-已实现[原生探测工程](../deploy/edgeone/README.md)，含独立构建、两个平台入口、双会话二进制
-检查以及 8 项回归；本地回调宿主通过，根工程共 84 项测试通过，CLI 配置校验通过。
-已通过 CLI 认证并启动 Cloud Functions 原生本地入口；补齐 wrapper 所需 `ws` 后，
-listener 握手成功，但同会话 app 连接返回 404，三连接会合未通过。CLI 逐请求重新初始化
-模块，不能用模块内 Map 保留 listener。Agents 项目创建返回 `Zone is not active`，
-尚未运行，其 HTTP wrapper 也尚未满足 WebSocket 升级契约；没有云端部署通过记录。
-具体差异、验证步骤和适配范围见
-[EdgeOne 原生托管评估](edgeone-native-hosting.md)。当前不列入已支持的部署方式。

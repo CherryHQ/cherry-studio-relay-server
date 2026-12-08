@@ -24,8 +24,7 @@
 - 在仓库 secrets 配置 `NPM_TOKEN`，或开放同名组织 secret 给此仓库。它必须能在
   `@cherrystudio` scope 下创建和发布这两个包；无人值守发布需使用允许 bypass 2FA 的 granular token。
   不要把 token 写入源码或 `.npmrc`。
-- 已附带首次 minor changeset，将两个包从 `0.0.0` 升为 `0.1.0`。
-  接入流水线的提交先创建版本 PR，合并该 PR 才会执行首次发布。
+- 两个包的首个公开版本均为 `0.1.0`。版本记录见 [relay-client](../packages/relay-client/CHANGELOG.md) 和 [relay-protocol](../packages/relay-protocol/CHANGELOG.md)。
 
 包已存在后也可以为两个包分别配置 npm Trusted Publisher：组织 `CherryHQ`、仓库
 `cherry-studio-relay-server`、工作流文件名 `release-packages.yml`，允许直接 `npm publish`。

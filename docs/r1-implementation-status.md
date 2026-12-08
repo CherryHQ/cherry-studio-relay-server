@@ -1,4 +1,6 @@
-# 首批协议与客户端实现记录
+# R1 实现记录
+
+> 本文记录首批验证时的包状态。正式包版本见[协议包发布记录](../packages/relay-protocol/CHANGELOG.md)。
 
 日期：2026-11-04。本记录保留 R1 包实现和本地验证；后续 runtime 见[R2 记录](r2-implementation-status.md)，产品端接入尚未交付。
 当前范围以[最小 Relay 架构](architecture.md)为准，已有辅助代码不构成额外服务的实施前置。
