@@ -115,6 +115,25 @@ test('stall deadlines survive hibernation; idle listeners do not need recurring 
   expect(h.runtime.getStats()).toMatchObject({ connections: 0, targets: 0, sessions: 0, bufferBytes: 0 })
 })
 
+test('duplicate listens bound stale ownership across retries and hibernation', async () => {
+  const h = durableFixture({ stallMs: 100 })
+  const host = await h.listen()
+  const pair = await h.pair(host)
+  const duplicate = () => h.open({ v: 1, type: 'listen', hostKey: host.hostKey })
+  expect((await duplicate()).reason).toBe('TARGET_BUSY')
+  h.advance(60)
+  h.hibernate()
+  expect((await duplicate()).reason).toBe('TARGET_BUSY')
+  h.advance(40)
+  expect(host.socket.reason).toBe('STALLED')
+  const replacement = await h.listen(host.hostKey)
+  expect(replacement.info.targetId).toBe(host.info.targetId)
+  h.close(host.socket)
+  await h.pending(replacement)
+  await h.send(pair.app, data())
+  expect(pair.desktop.inbox).toContainEqual(data())
+})
+
 test('a lost listener cancels waiting sessions and leaves ready streams usable after eviction', async () => {
   const h = durableFixture()
   const host = await h.listen()
@@ -237,6 +256,8 @@ test('diagnostics identify the listener blocking admission and the receipt timeo
     reason: 'TARGET_BUSY',
     activeConnectionId: admitted?.connectionId,
   })
+  await h.receipts(host.socket)
+  expect(h.runtime.nextDeadline).toBeUndefined()
   const stalled = await h.open({ v: 1, type: 'listen', hostKey: 'cd'.repeat(32) }, false)
   h.hibernate()
   h.advance(101)
