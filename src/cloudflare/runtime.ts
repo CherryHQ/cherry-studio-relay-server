@@ -388,6 +388,9 @@ export class DurableRelayRuntime {
           reason: 'TARGET_BUSY',
           activeConnectionId: existing.listener.id,
         })
+        // Idle listeners have no recurring alarm. A duplicate starts a receipt deadline
+        // without extending an outstanding one or waiting on the new socket's handshake.
+        if (!existing.listener.sender.challenge()) this.close(existing.listener, 'RESOURCE_EXHAUSTED')
         this.close(connection, 'RESOURCE_EXHAUSTED', 'TARGET_BUSY')
         return
       }

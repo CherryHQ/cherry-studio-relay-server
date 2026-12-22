@@ -66,7 +66,7 @@ Worker 的 JSON 行使用 `component: RelayDO`。`bootId` 每次 DO 构造变化
 
 | 首个异常 | 判断与下一步 |
 | --- | --- |
-| 桌面 `1008 / TARGET_BUSY`；DO `listener_rejected` | 同一 target 仍有 listener。用 `activeConnectionId` 查它的关闭回调，区分重复桌面进程和旧连接尚未释放；不要通过重置 host key 掩盖问题。 |
+| 桌面 `1008 / TARGET_BUSY`；DO `listener_rejected` | DO 拒绝本次重复注册，并探测原 listener。用 `activeConnectionId` 追踪原连接。若它应答，保留原连接。若它未应答，回执超时（默认 15 秒）后释放监听位置，后续重试可重新注册。重复请求不会延长已有探测的期限。 |
 | `STALLED`，`receiptDeadline` 已到 | 收包回执超时。按连接角色检查客户端版本与 `probe_ack`；字段为空的数据会话仍可能是 DATA ACK 超时。 |
 | `message_rejected`, `phase: receipt` | 查 `cause`，例如重复、过期或不匹配的回执。只有相关连接应被关闭。 |
 | 桌面 `Relay listener control rejected` | 控制消息解析或 listener 状态校验失败；对照 DO 同时刻日志与客户端版本，不需要打印原始消息。 |
