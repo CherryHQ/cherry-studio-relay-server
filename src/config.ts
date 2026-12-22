@@ -26,7 +26,14 @@ export interface RuntimeConfig {
   readonly stallMs: number
   readonly closeGraceMs: number
   readonly drainMs: number
+  /** On shutdown, keep serving this long after readiness fails so the load balancer can move on. */
+  readonly drainDelayMs: number
+  /** How long a peer replica may take to answer before it counts as absent. */
+  readonly peerTimeoutMs: number
 }
+
+/** Settings for which zero means "off". */
+const mayBeZero = new Set(['drainDelayMs'])
 
 export const defaultRuntimeConfig: Readonly<RuntimeConfig> = Object.freeze({
   limits: defaultRelayLimits,
@@ -47,6 +54,8 @@ export const defaultRuntimeConfig: Readonly<RuntimeConfig> = Object.freeze({
   stallMs: 15_000,
   closeGraceMs: 1000,
   drainMs: 10_000,
+  drainDelayMs: 0,
+  peerTimeoutMs: 1000,
 })
 
 export function runtimeConfig(overrides: Partial<RuntimeConfig> = {}): Readonly<RuntimeConfig> {
@@ -58,7 +67,9 @@ export function runtimeConfig(overrides: Partial<RuntimeConfig> = {}): Readonly<
   for (const [key, value] of Object.entries(result)) {
     if (
       key !== 'limits' &&
-      (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 2 ** 31 - 1)
+      (!Number.isSafeInteger(value) ||
+        (value as number) < (mayBeZero.has(key) ? 0 : 1) ||
+        (value as number) > 2 ** 31 - 1)
     ) {
       throw new Error(`Invalid runtime configuration: ${key}`)
     }
@@ -126,10 +137,12 @@ export function readEnvironment(env: Record<string, string | undefined>) {
   for (const [key, value] of Object.entries(defaultRuntimeConfig)) {
     if (typeof value !== 'number') continue
     const name = `RELAY_${key.replace(/[A-Z]/g, (char) => `_${char}`).toUpperCase()}`
-    overrides[key] = number(name, value)
+    overrides[key] = number(name, value, mayBeZero.has(key) ? 0 : 1)
   }
   const hostname = env.RELAY_HOST ?? '127.0.0.1'
   if (!hostname || /[\s/]/.test(hostname)) throw new Error('Invalid RELAY_HOST')
+  const peerHost = env.RELAY_PEER_HOST?.trim() || undefined
+  if (peerHost && /[\s/:]/.test(peerHost)) throw new Error('Invalid RELAY_PEER_HOST')
   const certFile = env.RELAY_TLS_CERT
   const keyFile = env.RELAY_TLS_KEY
   if (Boolean(certFile) !== Boolean(keyFile))
@@ -141,5 +154,7 @@ export function readEnvironment(env: Record<string, string | undefined>) {
     keyFile,
     config: runtimeConfig(overrides),
     accessGrant: readAccessGrantPolicy(env),
+    /** Set only when several replicas share one public address. */
+    peers: peerHost ? { host: peerHost, port: number('RELAY_PEER_PORT', 8788, 1, 65535) } : undefined,
   }
 }

@@ -28,6 +28,7 @@ jobs:
           --label "org.opencontainers.image.revision=$GITHUB_SHA"
           -t cherry-relay:check .
       - run: bun run check:container cherry-relay:check
+      - run: bun run check:cluster cherry-relay:check
       - name: Validate deployment configurations
         env:
           RELAY_DOMAIN: relay.example.com
