@@ -9,6 +9,7 @@ import { DurableObject } from 'cloudflare:workers'
 
 import { readAccessGrantPolicy, requireAccessGrantPolicy } from '../config.js'
 import { AccessGrantVerifier } from '../core/grant.js'
+import { logRejection } from '../upgrade-diagnostics.js'
 import { type DiagnosticFields, failureDetails } from './diagnostics.js'
 import { DurableRelayRuntime } from './runtime.js'
 
@@ -42,6 +43,7 @@ function offeredSubprotocols(request: Request): OfferedSubprotocols | Response {
   try {
     return parseOfferedSubprotocols(request.headers.get('sec-websocket-protocol'))
   } catch {
+    logRejection('RelayWorker', 400, 'invalid_subprotocol')
     return new Response('Invalid WebSocket subprotocol', { status: 400 })
   }
 }
@@ -81,8 +83,11 @@ async function admit(
   if (options.requireAccessGrant && !verifier)
     return new Response('Relay access policy misconfigured', { status: 503 })
   // Cloudflare has no per-isolate upgrade budget; floods of bad grants rely on platform rate limits.
-  if (verifier && (await verifier.verify(offered.grant, Date.now())))
+  const rejection = await verifier?.verify(offered.grant, Date.now())
+  if (rejection) {
+    logRejection('RelayWorker', 401, 'grant_rejected', rejection)
     return new Response('Access grant rejected', { status: 401 })
+  }
   // Stable for this deployment, not per HTTP request/user. Existing clients carry their target
   // only after upgrade, so spreading these sockets across arbitrary DOs would break rendezvous.
   return env.RELAY.get(env.RELAY.idFromName('relay-v1')).fetch(request)

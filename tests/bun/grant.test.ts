@@ -169,3 +169,31 @@ test('self-hosted relays keep open admission and never echo an offered grant', a
   offered.socket.terminate()
   expect(plain.runtime.getStats().grantRejections).toBe(0)
 })
+
+test('diagnostics omit bearer credentials and peer close text', async () => {
+  const { issuer, options } = await official()
+  const h = fixture(options)
+  const grant = await issuer.issue()
+  const entries: string[] = []
+  const { log, warn } = console
+  try {
+    console.log = console.warn = (line) => entries.push(String(line))
+    const peer = new RawPeer(h.url, undefined, accessGrantProtocols(grant))
+    await peer.opened
+    peer.socket.close(1000, 'private-close-message')
+    await peer.closed
+    await upgrade(
+      h.url,
+      accessGrantProtocols(await issuer.issue({ aud: 'https://wrong.example' })).join(', '),
+    )
+  } finally {
+    console.log = log
+    console.warn = warn
+  }
+  const logs = entries.join('\n')
+  expect(logs).toContain('socket_opened')
+  expect(logs).toContain('socket_closed')
+  expect(logs).toContain('"cause":"audience"')
+  expect(logs).not.toContain(grant)
+  expect(logs).not.toContain('private-close-message')
+})

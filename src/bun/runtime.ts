@@ -21,6 +21,7 @@ import { BufferBudget, BufferedSender, RateBudget } from '../core/forwarding.js'
 import type { AccessGrantVerifier } from '../core/grant.js'
 import type { RelayPeer } from '../core/ports.js'
 import { RelaySession } from '../core/session.js'
+import { logRejection } from '../upgrade-diagnostics.js'
 
 interface Target {
   readonly id: string
@@ -41,6 +42,8 @@ type ConnectionState =
   | { kind: 'closing' }
 
 interface Connection {
+  readonly id: string
+  readonly startedAt: number
   socket: ServerWebSocket<SocketData> | undefined
   sender: BufferedSender | undefined
   state: ConnectionState
@@ -119,6 +122,7 @@ export class BunRelayRuntime {
         try {
           offered = parseOfferedSubprotocols(request.headers.get('sec-websocket-protocol'))
         } catch {
+          logRejection('RelayBun', 400, 'invalid_subprotocol')
           return new Response('Invalid WebSocket subprotocol', { status: 400 })
         }
         const unavailable = this.unavailable()
@@ -126,12 +130,14 @@ export class BunRelayRuntime {
         // Spend the upgrade budget before signature work so floods of bad grants stay bounded.
         if (!this.upgrades.take(1, performance.now())) {
           this.rejectedConnections++
+          logRejection('RelayBun', 429, 'rate_limit')
           return new Response('Connection rate exceeded', { status: 429 })
         }
         if (!this.accessGrant) return this.upgrade(request, server, offered)
         return this.accessGrant.verify(offered.grant, Date.now()).then((rejection) => {
           if (!rejection) return this.upgrade(request, server, offered)
           this.grantRejections++
+          logRejection('RelayBun', 401, 'grant_rejected', rejection)
           return new Response('Access grant rejected', { status: 401 })
         })
       },
@@ -149,12 +155,12 @@ export class BunRelayRuntime {
           if (connection.state.kind !== 'closing' && !connection.sender?.drain())
             this.close(connection, 'RESOURCE_EXHAUSTED')
         },
-        close: (socket) => {
-          this.close(socket.data.connection, 'RELAY_UNAVAILABLE')
+        close: (socket, code) => {
+          this.close(socket.data.connection, 'RELAY_UNAVAILABLE', undefined, { code })
           this.forget(socket.data.connection)
         },
         error: (_error, socket) => {
-          if (socket) this.close(socket.data.connection, 'RELAY_UNAVAILABLE')
+          if (socket) this.close(socket.data.connection, 'RELAY_UNAVAILABLE', undefined, { error: true })
         },
       },
     })
@@ -171,6 +177,7 @@ export class BunRelayRuntime {
   private unavailable(): Response | undefined {
     if (!this.draining && this.connections.size < this.config.maxConnections) return undefined
     this.rejectedConnections++
+    logRejection('RelayBun', 503, this.draining ? 'draining' : 'capacity')
     return new Response('Relay unavailable', { status: 503 })
   }
 
@@ -185,6 +192,8 @@ export class BunRelayRuntime {
     const time = performance.now()
     // Reserve before upgrade, not in open(): concurrent pending upgrades count toward the cap.
     const connection: Connection = {
+      id: randomBytes(8).toString('hex'),
+      startedAt: time,
       socket: undefined,
       sender: undefined,
       state: { kind: 'new' },
@@ -200,6 +209,7 @@ export class BunRelayRuntime {
       return undefined
     }
     this.connections.delete(connection)
+    logRejection('RelayBun', 400, 'upgrade_failed')
     return new Response('Upgrade failed', { status: 400 })
   }
 
@@ -211,6 +221,7 @@ export class BunRelayRuntime {
       return
     }
     connection.socket = socket
+    this.log(connection, 'socket_opened')
     connection.sender = new BufferedSender(
       {
         get bufferedAmount() {
@@ -308,6 +319,7 @@ export class BunRelayRuntime {
       target.listener = connection
       this.targets.set(id, target)
       connection.state = { kind: 'listener', target }
+      this.log(connection, 'listener_admitted')
       this.control(connection, { v: 1, type: 'listening', targetId: id, ownerEpoch: this.ownerEpoch })
     } else if (message.type === 'connect') {
       const target = this.targets.get(message.targetId)
@@ -340,6 +352,7 @@ export class BunRelayRuntime {
       target.sessions.add(record)
       this.sessionsCreated++
       connection.state = { kind: 'data', record, role: 'app' }
+      this.log(connection, 'session_offered')
       if (
         !this.control(connection, {
           v: 1,
@@ -372,6 +385,7 @@ export class BunRelayRuntime {
       record.ticket = undefined // Consume atomically before accepting this role, even if the next send fails.
       record.session.attach(this.peer(connection), now)
       connection.state = { kind: 'data', record, role: 'desktop' }
+      this.log(connection, 'session_attached')
       this.control(connection, {
         v: 1,
         type: 'pending',
@@ -399,8 +413,35 @@ export class BunRelayRuntime {
       this.targets.delete(target.id)
   }
 
-  private close(connection: Connection, reason: CloseReason, detail: string = reason): void {
+  private log(
+    connection: Connection,
+    event: string,
+    fields: Record<string, string | number | undefined> = {},
+  ): void {
+    const state = connection.state
+    console.log(
+      JSON.stringify({
+        component: 'RelayBun',
+        event,
+        connectionId: connection.id,
+        phase: state.kind,
+        sessionId: state.kind === 'data' ? state.record.session.selection.sessionId : undefined,
+        role: state.kind === 'data' ? state.role : undefined,
+        elapsedMs: Math.round(performance.now() - connection.startedAt),
+        ...fields,
+      }),
+    )
+  }
+
+  private close(
+    connection: Connection,
+    reason: CloseReason,
+    detail: string = reason,
+    remote?: { code: number } | { error: true },
+  ): void {
     if (connection.state.kind === 'closing') return
+    if (remote && 'code' in remote) this.log(connection, 'socket_closed', { code: remote.code })
+    else this.log(connection, remote ? 'socket_error' : 'socket_closing', { reason, detail })
     const previous = connection.state
     connection.state = { kind: 'closing' }
     connection.deadline = performance.now() + this.config.closeGraceMs

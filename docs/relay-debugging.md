@@ -90,3 +90,14 @@ bun run check:cloudflare
 第一项覆盖会话关闭后 listener 继续接入、休眠恢复、占用冲突、回执超时和日志脱敏。
 第二项使用真实本地 workerd 强制休眠，验证监听/会合状态恢复、同一 Noise 通道继续传输、
 1 MiB 上传与反向响应、deadline 清理。它们不代表真实手机、桌面 Electron 和线上 Workers 的端到端验收。
+
+## 生产日志检索
+
+Cloudflare 在 Workers Logs 中查 `RelayWorker`（入口）和 `RelayDO`（连接），上海在 Relay 专属 CLS 主题查 `RelayBun`。
+官方 Worker 只保留应用输出，关闭包含请求元数据的自动调用日志。健康检查成功不会写入应用日志。
+
+- 先搜 `upgrade_rejected`，按 `httpStatus` 和 `reason` 分组。401 的 `cause` 区分缺失、过期、签名或受众不匹配等情况。
+  入口拒绝日志每个进程或 isolate 每秒补充 10 个名额，最多积累 10 个。下次输出的 `suppressed` 表示期间略过的条数。
+- 建连后按 `connectionId` 追踪单条连接，按服务端生成的 `sessionId` 关联两端。上海的 `elapsedMs` 从尝试升级时开始计算。
+- `socket_closed` 查看关闭码，`socket_error` 查看传输异常，`socket_closing` 查看服务端关闭原因。断连数不能直接当作业务失败数。
+  排查时只共享必要字段，禁止追加请求头、对端关闭文本和消息正文。
