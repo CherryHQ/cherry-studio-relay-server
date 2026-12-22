@@ -1,6 +1,6 @@
 # Bun Relay 运行与会合协议
 
-日期：2026-11-04。单实例 runtime 已实现并通过本地真实 socket 验证。
+日期：2026-11-04，2026-12-22 增加多副本。默认单实例；多副本见[第 5 节](#5-多副本与滚动更新)。
 桌面/App 配对见[使用指南](../README.zh-CN.md#用手机连接电脑)，容器和代理配置见[自建部署指南](open-source-deployment.zh-CN.md)。
 本文描述 Bun runtime；Workers + DO 的休眠、alarm 与收包回执见[独立部署说明](../deploy/cloudflare/README.md)。
 
@@ -26,10 +26,11 @@ RELAY_TLS_CERT=/path/to/fullchain.pem RELAY_TLS_KEY=/path/to/key.pem bun start
 
 使用反向代理时省略这两个证书变量，代理需支持 WS upgrade，并保留健康检查和合理的长连接超时。
 客户端显式保存并确认 Relay origin；不把来自旧入口的凭据跟随重定向送到其他 origin。
-同一会话的请求、桌面在线连接和桌面数据连接必须到达同一实例。
+单实例部署中，同一会话的请求、桌面在线连接和桌面数据连接必须到达同一实例。
+设置 `RELAY_PEER_HOST` 后可以到达任意副本。
 
 `SIGINT` / `SIGTERM` 停止新接入，关闭在线入口和待会合连接，允许已 ready 流在期限内完成。
-默认 10 秒后结束剩余流。重启不恢复旧 socket、ticket 或密文。
+默认 10 秒后结束剩余流。设置 `RELAY_DRAIN_DELAY_MS` 可在此之前继续服务一段时间，等待负载均衡摘除。重启不恢复旧 socket、ticket 或密文。
 
 ## 2. 最小会合
 
@@ -126,6 +127,8 @@ Cloudflare Worker 没有跨请求的 upgrade 预算，伪造许可的签名验�
 | `RELAY_BYTES_PER_SECOND` / `RELAY_TOTAL_BYTES_PER_SECOND`    | 单 socket 8388608 / 实例 33554432 输入字节 |
 | `RELAY_HANDSHAKE_MS` / `RELAY_RENDEZVOUS_MS`                 | 首条控制消息 5000 / 会合 15000             |
 | `RELAY_STALL_MS` / `RELAY_CLOSE_GRACE_MS` / `RELAY_DRAIN_MS` | 15000 / 1000 / 10000                       |
+| `RELAY_DRAIN_DELAY_MS`                                       | 0，收到 SIGTERM 后继续服务的时间           |
+| `RELAY_PEER_TIMEOUT_MS`                                      | 1000，等待其他副本应答的时间               |
 
 速率桶最多积累一秒额度，消息计数包含控制消息和 DATA/ACK/CLOSE。实例容量不足返回 503，
 upgrade 超速返回 429；已升级连接超限会被结束。定时回收的检查间隔至多 50 ms。
@@ -139,3 +142,39 @@ Bun send 的 -1 已接纳一次，0 表示非空消息被丢弃；后续发送�
 嵌入运行时可调用 `BunRelayRuntime.getStats()` 查看连接、会话、原生/应用缓冲、拒绝数及收发字节。
 字节累计以十进制字符串返回，指标不包含 target、票据、账号或消息内容；CLI 退出时输出聚合快照。
 这批不增加公开指标后台、计费数据库或用户凭证服务。
+
+## 5. 多副本与滚动更新
+
+多个副本共用一个公网地址时，为每个副本设置：
+
+| 配置                   | 含义                                                               |
+| ---------------------- | ------------------------------------------------------------------ |
+| `RELAY_PEER_HOST`      | 解析到全部副本 IP 的 DNS 名，例如 Kubernetes headless Service      |
+| `RELAY_PEER_PORT`      | 副本间端口，默认 8788。只在内部网络开放，不加入公网 Service 或代理 |
+| `RELAY_DRAIN_DELAY_MS` | 应长于负载均衡摘除一个不健康后端所需的时间                         |
+
+不使用 Redis 或数据库。每个在线入口和会话只存在于接受桌面 `listen` 的副本，其余副本按需查找并转发：
+
+- `connect` 和 `attach` 落到其他副本时，该副本并行询问所有副本，再把这条 WebSocket 原样转发给负责的副本。
+  序号、窗口、票据仍只由负责的副本检查。
+- `listen` 注册前先询问其他副本。已有入口时返回 `TARGET_BUSY` 并触发原有的 `probe`；
+  两个副本同时注册同一 target 时，`ownerEpoch` 较小的一方成功。
+- 无法连接的副本在 `RELAY_PEER_TIMEOUT_MS` 后视为没有该 target，因此网络分区期间可能短暂出现两个入口。
+- 转发会带上访问许可，内部端口使用与公网入口相同的验证。未启用许可时，内部端口不做认证。
+- 负责的副本异常消失时，转发方通过 ping 在三个 `RELAY_STALL_MS` 内发现并断开客户端。
+
+首次成功解析 DNS 前 `/readyz` 返回 503。副本列表每 5 秒刷新，DNS 需包含未就绪和正在退出的副本
+（Kubernetes 设置 `publishNotReadyAddresses: true`）。
+
+设置 `RELAY_DRAIN_DELAY_MS` 后，SIGTERM 的处理顺序为：
+
+1. `/readyz` 返回 503，其余服务照常，持续 `RELAY_DRAIN_DELAY_MS`。
+2. 以 `RELAY_CONNECTIONS_PER_SECOND` 一半的速度分批断开桌面在线入口，桌面重连到其他副本。
+3. 拒绝新连接，等待已建立和转发中的会话结束，最长 `RELAY_DRAIN_MS`。
+
+进程的终止宽限期须大于三步之和。会话不会迁移：超过期限仍未结束的会话会断开，由客户端重新会合。
+连接数和 target 上限按单个副本计算；转发的连接同时占用两个副本的名额。
+升级前后的两个版本都必须支持 `RELAY_PEER_HOST`，才能同时运行。
+
+`bun run check:cluster IMAGE` 用三个容器验证跨副本会合、退出排空和负责副本冻结后的恢复。
+日志事件 `connection_routed`、`peer_unreachable`、`peers_changed` 和 `peer_discovery_failed` 用于排查副本间问题。

@@ -29,6 +29,7 @@
     "check:packages": "bun scripts/check-package.ts",
     "smoke:relay": "bun scripts/smoke-relay.ts",
     "check:container": "bun scripts/check-container.ts",
+    "check:cluster": "bun scripts/check-cluster.ts",
     "check:cloudflare": "bun run build && bun scripts/check-cloudflare.ts",
     "perf:baseline": "bun tests/performance/baseline.ts",
     "verify": "bun run build && bun run typecheck && bun run format:check && bun run lint && bun run test && bun run check:packages"

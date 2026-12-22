@@ -1,5 +1,6 @@
 import { readEnvironment } from '../config.js'
 import { AccessGrantVerifier } from '../core/grant.js'
+import { dnsPeers } from './peers.js'
 import { BunRelayRuntime } from './runtime.js'
 
 const settings = readEnvironment(process.env)
@@ -9,6 +10,15 @@ const runtime = new BunRelayRuntime({
   port: settings.port,
   config: settings.config,
   ...(accessGrant ? { accessGrant } : {}),
+  ...(settings.peers
+    ? {
+        cluster: {
+          hostname: settings.hostname,
+          port: settings.peers.port,
+          discover: dnsPeers(settings.peers.host, settings.peers.port),
+        },
+      }
+    : {}),
   ...(settings.certFile && settings.keyFile
     ? { tls: { cert: Bun.file(settings.certFile), key: Bun.file(settings.keyFile) } }
     : {}),
