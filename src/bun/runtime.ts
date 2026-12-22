@@ -8,6 +8,8 @@ import {
   type OfferedSubprotocols,
   parseClientControl,
   parseOfferedSubprotocols,
+  parseRelayProbe,
+  type RelayProbe,
   type RelayRole,
   relaySubprotocol,
   rendezvousPath,
@@ -37,7 +39,7 @@ interface SessionRecord {
 
 type ConnectionState =
   | { kind: 'new' }
-  | { kind: 'listener'; target: Target }
+  | { kind: 'listener'; target: Target; probe?: { nonce: string; deadline: number } }
   | { kind: 'data'; record: SessionRecord; role: RelayRole }
   | { kind: 'closing' }
 
@@ -251,7 +253,7 @@ export class BunRelayRuntime {
     }
   }
 
-  private control(connection: Connection, message: ServerControl): boolean {
+  private control(connection: Connection, message: ServerControl | RelayProbe): boolean {
     if (this.peer(connection).send(JSON.stringify(message))) return true
     this.close(connection, 'RESOURCE_EXHAUSTED')
     return false
@@ -277,6 +279,20 @@ export class BunRelayRuntime {
         if (connection.state.kind !== 'data') throw new Error('Unexpected binary message')
         connection.state.record.session.receive(connection.state.role, message, now)
         return
+      }
+      if (connection.state.kind === 'listener' && connection.state.probe) {
+        const { nonce, deadline } = connection.state.probe
+        if (now >= deadline) {
+          this.close(connection, 'STALLED')
+          return
+        }
+        const receipt = parseRelayProbe(message)
+        if (receipt) {
+          if (receipt.type !== 'probe_ack' || receipt.nonce !== nonce)
+            throw new Error('Invalid listener receipt')
+          delete connection.state.probe
+          return
+        }
       }
       const control = parseClientControl(message)
       if (connection.state.kind === 'new') {
@@ -307,7 +323,15 @@ export class BunRelayRuntime {
     if (message.type === 'listen') {
       const id = createHash('sha256').update(targetKeyDomain).update(message.hostKey).digest('hex')
       const existing = this.targets.get(id)
-      if (existing?.listener) {
+      const listener = existing?.listener
+      if (listener) {
+        // Native pongs can outlive the desktop handler. Retries share one application deadline.
+        if (listener.state.kind === 'listener' && !listener.state.probe) {
+          const nonce = randomBytes(16).toString('hex')
+          listener.state.probe = { nonce, deadline: now + this.config.stallMs }
+          this.control(listener, { v: 1, type: 'probe', nonce })
+        }
+        this.log(connection, 'listener_rejected', { reason: 'TARGET_BUSY', activeConnectionId: listener.id })
         this.close(connection, 'RESOURCE_EXHAUSTED', 'TARGET_BUSY')
         return
       }
@@ -479,7 +503,12 @@ export class BunRelayRuntime {
         }
       } else if (connection.state.kind === 'new' && now >= connection.deadline)
         this.close(connection, 'CANCELLED')
-      else if (connection.sender && !connection.sender.healthy(now, this.config.stallMs))
+      else if (
+        (connection.state.kind === 'listener' &&
+          connection.state.probe &&
+          now >= connection.state.probe.deadline) ||
+        (connection.sender && !connection.sender.healthy(now, this.config.stallMs))
+      )
         this.close(connection, 'STALLED')
     }
     for (const { session } of this.sessions.values()) session.tick(now)

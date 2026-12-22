@@ -128,6 +128,40 @@ test('listener ownership is derived from its secret, survives reconnect and cann
   expect(h.runtime.getStats().activeSessions).toBe(2)
 })
 
+test('duplicate retries cannot keep an unresponsive listener alive or interrupt ready streams', async () => {
+  const h = fixture({ stallMs: 300 })
+  const host = await h.listen()
+  const pair = await h.pair(host)
+  await pair.ready()
+  host.peer.autoReceipts = false
+  const probes: string[] = []
+  host.peer.socket.addEventListener('message', (event) => probes.push(JSON.parse(event.data).type))
+  const duplicate = async () => {
+    const peer = await h.open({ v: 1, type: 'listen', hostKey: host.hostKey })
+    expect((await peer.closed).reason).toBe('TARGET_BUSY')
+  }
+  await duplicate()
+  await until(() => probes.length === 1)
+  await duplicate()
+  await until(() => host.peer.socket.readyState === WebSocket.CLOSED, 2000)
+  expect((await host.peer.closed).reason).toBe('STALLED')
+  expect(probes).toEqual(['probe'])
+  const replacement = await h.listen(host.hostKey)
+  expect(replacement.info.targetId).toBe(host.info.targetId)
+  pair.app.send(data())
+  expect(await pair.desktop.binary()).toEqual(data())
+})
+
+test('an acknowledged listener probe preserves ownership past the stall deadline', async () => {
+  const h = fixture({ stallMs: 150 })
+  const host = await h.listen()
+  const duplicate = await h.open({ v: 1, type: 'listen', hostKey: host.hostKey })
+  expect((await duplicate.closed).reason).toBe('TARGET_BUSY')
+  await Bun.sleep(300)
+  const pair = await h.pair(host)
+  await pair.ready()
+})
+
 test('waiting expiry and handshake deadlines reclaim sockets without expiring a healthy listener', async () => {
   const h = fixture({ handshakeMs: 80, rendezvousMs: 150 })
   const empty = await h.open()
