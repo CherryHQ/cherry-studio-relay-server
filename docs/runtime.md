@@ -50,7 +50,10 @@ RELAY_TLS_CERT=/path/to/fullchain.pem RELAY_TLS_KEY=/path/to/key.pem bun start
    ready 之前不可发送 DATA；异步等待 ready 后才安装接收器可能漏掉紧随其后的 DATA。
 
 `hostKey` 只用于恢复在线入口控制权，不是产品登录凭据或 Noise 身份。
-服务不持久保存它；已有在线入口不会被重复 listen 替换，连接 owner 应关闭旧连接或退避重试。
+服务不持久保存它。重复 listen 会收到 `TARGET_BUSY`，请退避重试。服务向原入口发送一次 `probe`，
+桌面应在解析会合消息前用 `respondToRelayProbe` 回复带相同 nonce 的 `probe_ack`。
+原入口应答后继续持有该 target。若超过 `stallMs`（默认 15 秒）未应答，服务以 `STALLED` 关闭原入口，
+后续重试可重新注册。重复请求不会延长等待时间，WebSocket pong 不能代替应用层回执。
 App 知道 targetId 只能请求会合，业务访问仍由桌面的 Noise、配对批准和业务权限决定。
 
 ticket 只对当前 runtime 代际、当前 session 的桌面角色有效，成功 attach 时原子消费，
